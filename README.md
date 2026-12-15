@@ -1,0 +1,72 @@
+# Rainbow Brackets for OpenIDEA
+
+按配对给圆括号 `()`、方括号 `[]`、花括号 `{}`、泛型尖括号 `<>` 以及标签分隔符 `<` `>` `</` `/>` 着色的 OpenIDEA 插件，使用 OpenIDEA 的 `syntax-decorations` 扩展点（插件 API 1.20 引入）。插件内置 12 色调色板，每种颜色分别提供深色/浅色主题色值，由宿主随主题自动切换。
+
+## 效果
+
+- 同一对括号始终同色；相邻的括号对使用不同颜色，12 种颜色在文件的行与行之间分散循环。
+- 只依赖编辑器已有的语法树快照（`path / language / version / ranges / nodes`），不读取文件内容，也不需要额外权限（只需要 `editor.read`）。
+- 覆盖所有能提供括号语法节点的语言（`languages = ["*"]`）：JavaScript/TypeScript/JSX/TSX、Python、CSS/SCSS/LESS/Sass、HTML/XML/Vue、Java、JSON、YAML、Go、Rust、C/C++、PHP、SQL、WebAssembly 等。
+- 对于使用 Lezer 语法树的语言：HTML/XML/Vue 的标签分隔符（`StartTag`、`StartCloseTag`、`EndTag`、`SelfCloseEndTag`）、JSX/TSX 的标签与 Fragment 分隔符，以及 TypeScript/Rust/C++ 的泛型尖括号（只在其父节点为 `TypeArgList`、`TypeParamList`、`TemplateArgumentList`、`TemplateParameterList` 等泛型容器时着色）也会着色；比较运算符的 `<` `>` 不着色。
+
+## 工作原理
+
+插件实现 `syntax_decorations::SyntaxDecorations`，在 `src/lib.rs` 中：
+
+1. 收集语法快照里的括号节点：`( ) [ ] { }` 字面节点、泛型容器下的 `<` `>` 字面节点，以及标签节点下的 `StartTag`/`StartCloseTag`/`EndTag`/`JSXStartTag`/`JSXStartCloseTag`/`JSXEndTag`/`SelfCloseEndTag`/`JSXSelfCloseEndTag`；
+2. 按父语法节点分组，组内用栈配对开/闭分隔符（标签与尖括号按类别配对）；
+3. 跨父节点的残余括号按文档顺序兜底配对；
+4. 把每一对括号（或未配对的单个分隔符）作为一个着色单位，按行内出现顺序依次取色；颜色索引 = `(起始行号 × 7 + 行内序号) % 12`，同一对的两个括号共用一个颜色索引；
+5. 只给与请求可见范围（`ranges`）相交的括号生成 `SyntaxMark`（自定义 hex 前景色），最多 10 000 个。
+
+颜色由绝对行号和行内序号决定，不依赖可见视口在文档中的偏移，因此正常纵向滚动时同一行上的括号颜色保持稳定（快照对可见范围的整行内容都会给出节点，快照上限 8 192 个节点）。如果一对括号跨越很远、滚动到只剩闭括号可见而开括号已不在快照中，该闭括号会作为未配对单位按当前行重新取色。
+
+## 已知限制
+
+- 泛型尖括号依赖父节点名识别，未覆盖所有语言：Java 的 `TypeArguments`/`TypeParameters` 没有独立的 `<` `>` 子节点，无法只给尖括号着色；其他语言若语法树不给括号节点也不会着色。
+- 仅支持编辑器提供 Lezer 语法树快照的语言。OpenIDEA 中以 StreamLanguage 解析的语言（如 Kotlin、C#、Shell、Ruby、Swift、Lua、TOML、PowerShell 等）没有节点级语法树，不会着色；Markdown 内嵌代码块中的括号同样不在语法快照内。
+- 仅在编辑器给出的可见范围和语法快照覆盖的括号上生效；没有语法树细节的语言（如纯文本、部分 Markdown）不会着色。
+- 静态着色：不支持“光标位于括号时高亮配对括号”、按语言开关、用户自定义配色等交互能力（`syntax-decorations` provider 回调拿不到窗口/光标信息，也不会在光标移动时重算）；调色板颜色固定在插件内，但会随深色/浅色主题切换对应色值。
+- 这是额外插件，不会替换 OpenIDEA 内置的彩虹括号设置（Color Scheme › Language Defaults › Rainbow brackets）；两者同时开启时会叠加，建议只保留一个。
+
+## 构建
+
+环境：Rust（stable）+ wasm 目标：
+
+```powershell
+rustup target add wasm32-wasip2
+```
+
+SDK 已内嵌在 `vendor/openidea-plugin`（复制自 OpenIDEA 仓库 tag `v0.1.60` 的 `sdk/rust/openidea-plugin`，Apache-2.0），构建无需克隆整个 IDE 仓库。
+
+```powershell
+# 本机没有 MSVC 链接器，需用 GNU 工具链（首次安装）：
+# rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+# rustup target add wasm32-wasip2 --toolchain stable-x86_64-pc-windows-gnu
+$toolchain = "stable-x86_64-pc-windows-gnu"   # 有 MSVC Build Tools 时可省略 +$toolchain
+cargo +$toolchain test
+cargo +$toolchain build --release --target wasm32-wasip2
+New-Item -ItemType Directory -Force dist | Out-Null
+Copy-Item target\wasm32-wasip2\release\openidea_rainbow_brackets.wasm dist\plugin.wasm
+```
+
+如果安装了 `openidea-plugin` 工具（需与 IDE 版本匹配，如 `--tag v0.1.60`），也可以直接：
+
+```powershell
+openidea-plugin build
+```
+
+## 在 OpenIDEA 中加载
+
+1. `openidea-plugin link`（或在 `%APPDATA%\ai.l0ng.openidea\plugins\links.json` 的 `paths` 中加入本项目目录）；
+2. 重启或打开 **Settings › Plugins**，在 **Linked for development** 里找到 **Rainbow Brackets**，点击 **Review Permissions…** 并允许 `editor.read`；
+3. 打开任意代码文件，括号即按层级着色。
+
+修改代码后的循环：`cargo build --release --target wasm32-wasip2` → 复制到 `dist/plugin.wasm` → Settings › Plugins 中对该插件点 **Reload from disk**（或执行 Reload Plugins）。
+
+## 文件
+
+- `plugin.toml`：插件清单（id `lucky.rainbow-brackets`，贡献 `syntax-decorations` provider 与 `editor.read` 权限）
+- `src/lib.rs`：插件实现和单元测试
+- `vendor/openidea-plugin/`：OpenIDEA Rust 插件 SDK v0.1.60
+- `locales/zh-CN.json`：中文名称/描述

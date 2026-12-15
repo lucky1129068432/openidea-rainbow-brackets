@@ -1,0 +1,23 @@
+[package]
+name = "openidea-rainbow-brackets"
+version = "0.1.0"
+edition = "2024"
+description = "Rainbow Brackets for OpenIDEA editors, built on the syntax-decorations provider API"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[workspace]
+
+[dependencies]
+# Vendored from the OpenIDEA repository, tag v0.1.60 (sdk/rust/openidea-plugin).
+# Kept as a path dependency so builds do not clone the whole IDE repository.
+openidea-plugin = { path = "vendor/openidea-plugin" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"
