@@ -203,8 +203,8 @@ impl Default for Settings {
             match_only: false,
             angle_brackets: true,
             tag_pairs: true,
-            hover_info: true,
-            depth_hints: true,
+            hover_info: false,
+            depth_hints: false,
         }
     }
 }
@@ -1289,6 +1289,10 @@ mod tests {
 
     #[test]
     fn settings_defaults_and_switches_work() {
+        let defaults = Settings::default();
+        assert!(!defaults.hover_info);
+        assert!(!defaults.depth_hints);
+
         let nodes = vec![
             span("Program", 0, 0, 8, None),
             span("TypeArgList", 0, 0, 3, Some(0)),
