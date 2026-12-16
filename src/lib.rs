@@ -10,12 +10,14 @@
 //!
 //! Users can choose a colour palette, a colouring mode, and individual rules
 //! through the plugin's `settings.schema.json` page:
-//! * four 12-colour palettes (`classic`, `pastel`, `vivid`, `solarized`), each
-//!   with separate dark and light theme colours;
+//! * six 12-colour palettes (`classic`, `pastel`, `vivid`, `solarized`,
+//!   `contrast`, `colorblind`), each with separate dark and light theme colours;
 //! * `line` mode spreads colours by absolute line and ordinal in the line, while
 //!   `depth` mode colours by the nesting depth in the syntax tree;
 //! * brackets, generic angle brackets and HTML/JSX tag pairs can be switched on
-//!   or off independently.
+//!   or off independently;
+//! * `disabledLanguages` turns all plugin features off for selected editor
+//!   language IDs (a comma-separated list, case-insensitive).
 //!
 //! Bracket pairing works on the syntax tree: delimiter tokens that share a
 //! parent node are matched with a stack, with a document-order fallback for
@@ -24,7 +26,7 @@
 //! to one colour unit, and their complete tag ranges are coloured together.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use openidea_plugin::host;
 use openidea_plugin::hover::{Hover, HoverProvider};
@@ -100,6 +102,40 @@ pub const SOLARIZED_PALETTE: [(&str, &str); 12] = [
     ("#c792ea", "#7b3fa8"), // lilac
 ];
 
+/// Dark-theme and light-theme colour for each High contrast palette entry.
+pub const HIGH_CONTRAST_PALETTE: [(&str, &str); 12] = [
+    ("#ff6b6b", "#c62828"), // red
+    ("#ffa94d", "#d9480f"), // orange
+    ("#ffd43b", "#9a6700"), // gold
+    ("#a9e34b", "#4d7c0f"), // lime
+    ("#51cf66", "#2b8a3e"), // green
+    ("#20c997", "#0b7a5f"), // teal
+    ("#38d9a9", "#0c7a73"), // turquoise
+    ("#4dabf7", "#1864ab"), // blue
+    ("#748ffc", "#364fc7"), // indigo
+    ("#9775fa", "#5f3dc4"), // violet
+    ("#da77f2", "#9c36b5"), // magenta
+    ("#f783ac", "#a61e4d"), // pink
+];
+
+/// Dark-theme and light-theme colour for each Colorblind-friendly palette entry.
+/// The hues are based on the Okabe-Ito and Paul Tol colorblind-safe palettes,
+/// with distinct lightness steps so colour names alone are not the only cue.
+pub const COLORBLIND_PALETTE: [(&str, &str); 12] = [
+    ("#e69f00", "#a86500"), // orange
+    ("#56b4e9", "#1f78b4"), // sky blue
+    ("#00d1a0", "#007a5a"), // bluish green
+    ("#f0e442", "#8a7a00"), // yellow
+    ("#5aa9e6", "#0050a0"), // blue
+    ("#ff7a45", "#b34700"), // vermillion
+    ("#cc79a7", "#a0528c"), // reddish purple
+    ("#ee6677", "#c0392b"), // rose
+    ("#9f79ee", "#5b3bb5"), // violet
+    ("#66ccaa", "#147a73"), // teal
+    ("#ddcc77", "#7a6a00"), // sand
+    ("#b8b8b8", "#555555"), // grey
+];
+
 /// Backwards-compatible alias for the default Classic palette.
 pub const PALETTE: [(&str, &str); 12] = CLASSIC_PALETTE;
 
@@ -126,6 +162,8 @@ pub enum PaletteId {
     Pastel,
     Vivid,
     Solarized,
+    Contrast,
+    Colorblind,
 }
 
 impl PaletteId {
@@ -134,6 +172,8 @@ impl PaletteId {
             "pastel" => Self::Pastel,
             "vivid" => Self::Vivid,
             "solarized" => Self::Solarized,
+            "contrast" => Self::Contrast,
+            "colorblind" => Self::Colorblind,
             _ => Self::Classic,
         }
     }
@@ -144,6 +184,8 @@ impl PaletteId {
             Self::Pastel => "pastel",
             Self::Vivid => "vivid",
             Self::Solarized => "solarized",
+            Self::Contrast => "contrast",
+            Self::Colorblind => "colorblind",
         }
     }
 
@@ -153,6 +195,8 @@ impl PaletteId {
             Self::Pastel => &PASTEL_PALETTE,
             Self::Vivid => &VIVID_PALETTE,
             Self::Solarized => &SOLARIZED_PALETTE,
+            Self::Contrast => &HIGH_CONTRAST_PALETTE,
+            Self::Colorblind => &COLORBLIND_PALETTE,
         }
     }
 }
@@ -182,7 +226,7 @@ impl Algorithm {
 }
 
 /// Effective plugin settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub enabled: bool,
     pub palette: PaletteId,
@@ -192,6 +236,7 @@ pub struct Settings {
     pub tag_pairs: bool,
     pub hover_info: bool,
     pub depth_hints: bool,
+    pub disabled_languages: String,
 }
 
 impl Default for Settings {
@@ -205,6 +250,7 @@ impl Default for Settings {
             tag_pairs: true,
             hover_info: false,
             depth_hints: false,
+            disabled_languages: String::new(),
         }
     }
 }
@@ -238,7 +284,24 @@ impl Settings {
         if let Some(value) = host::setting_bool("depthHints") {
             settings.depth_hints = value;
         }
+        if let Some(value) = host::setting_string("disabledLanguages") {
+            settings.disabled_languages = value;
+        }
         settings
+    }
+
+    /// Whether all plugin features should stay off for `language`. The setting
+    /// holds comma/semicolon-separated language IDs; `*` disables every language.
+    pub fn language_disabled(&self, language: &str) -> bool {
+        let language = language.trim();
+        if language.is_empty() {
+            return false;
+        }
+        self.disabled_languages
+            .split([';', ',', '\n'])
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .any(|item| item == "*" || item.eq_ignore_ascii_case(language))
     }
 }
 
@@ -336,7 +399,9 @@ fn classify_node(nodes: &[SyntaxNode], index: usize) -> Option<(BracketKind, boo
 /// hover details, nesting-depth inlay hints, and a command that opens its
 /// settings page.
 #[derive(Default)]
-pub struct RainbowBrackets;
+pub struct RainbowBrackets {
+    cache: BracketCache,
+}
 
 impl Plugin for RainbowBrackets {
     fn run_command(
@@ -363,27 +428,45 @@ impl SyntaxDecorations for RainbowBrackets {
 
 impl LanguageFeatures for RainbowBrackets {
     fn document_highlights(&mut self, doc: &Document, at: Position) -> Vec<Highlight> {
-        if !Settings::from_host().enabled {
+        let settings = Settings::from_host();
+        if !settings.enabled || settings.language_disabled(&doc.language) {
             return Vec::new();
         }
-        bracket_pair_highlights(doc, at)
+        let Some(offset) = text::offset(&doc.text, at) else {
+            return Vec::new();
+        };
+        let Some((target_offset, _, _)) = bracket_near_caret(doc.text.as_bytes(), offset) else {
+            return Vec::new();
+        };
+        match self.cache.match_at(doc, target_offset) {
+            Some(matched) => highlights_for_match(&doc.text, matched),
+            None => Vec::new(),
+        }
     }
 }
 
 impl HoverProvider for RainbowBrackets {
     fn hover(&mut self, doc: &Document, at: Position) -> Option<Hover> {
         let settings = Settings::from_host();
-        if !(settings.enabled && settings.hover_info) {
+        if !(settings.enabled && settings.hover_info)
+            || settings.language_disabled(&doc.language)
+        {
             return None;
         }
-        bracket_hover(doc, at)
+        let offset = text::offset(&doc.text, at)?;
+        let byte = *doc.text.as_bytes().get(offset)?;
+        let (kind, opens) = bracket_char_kind(byte)?;
+        let matched = self.cache.match_at(doc, offset);
+        Some(hover_for_bracket(doc, offset, byte, kind, opens, matched))
     }
 }
 
 impl InlayHints for RainbowBrackets {
     fn inlay_hints(&mut self, doc: &Document, range: Range) -> Vec<InlayHint> {
         let settings = Settings::from_host();
-        if !(settings.enabled && settings.depth_hints) {
+        if !(settings.enabled && settings.depth_hints)
+            || settings.language_disabled(&doc.language)
+        {
             return Vec::new();
         }
         depth_inlay_hints(doc, range)
@@ -414,7 +497,7 @@ struct ColorUnit {
 
 /// Builds the marks for one request and explicit settings.
 pub fn rainbow_marks_with(request: &SyntaxDecorationRequest, settings: &Settings) -> Vec<SyntaxMark> {
-    if !settings.enabled {
+    if !settings.enabled || settings.language_disabled(&request.document.language) {
         return Vec::new();
     }
     let nodes = &request.nodes;
@@ -631,10 +714,53 @@ fn bracket_near_caret(bytes: &[u8], offset: usize) -> Option<(usize, BracketKind
     None
 }
 
+/// Remembers bracket-pair lookups for the most recently seen document version,
+/// so moving the caret inside the same bracket pair does not rescan the file.
+#[derive(Default)]
+struct BracketCache {
+    path: String,
+    language: String,
+    version: u64,
+    text_len: usize,
+    entries: HashMap<usize, Option<(usize, usize, usize)>>,
+}
+
+impl BracketCache {
+    fn ensure(&mut self, doc: &Document) {
+        if self.path == doc.path
+            && self.language == doc.language
+            && self.version == doc.version
+            && self.text_len == doc.text.len()
+        {
+            return;
+        }
+        self.path.clone_from(&doc.path);
+        self.language.clone_from(&doc.language);
+        self.version = doc.version;
+        self.text_len = doc.text.len();
+        self.entries.clear();
+    }
+
+    fn match_at(&mut self, doc: &Document, offset: usize) -> Option<(usize, usize, usize)> {
+        self.ensure(doc);
+        if let Some(&cached) = self.entries.get(&offset) {
+            return cached;
+        }
+        let result = find_bracket_match(doc.text.as_bytes(), offset);
+        self.entries.insert(offset, result);
+        if let Some((open_offset, close_offset, _)) = result {
+            self.entries.insert(open_offset, result);
+            self.entries.insert(close_offset, result);
+        }
+        result
+    }
+}
+
 /// Finds the matching bracket for the bracket at `target_offset` using a
 /// nesting-aware stack. Only the target pair is returned; an unmatched or
 /// mismatched bracket returns `None`.
 fn find_bracket_match(bytes: &[u8], target_offset: usize) -> Option<(usize, usize, usize)> {
+    bracket_char_kind(*bytes.get(target_offset)?)?;
     let mut stack: Vec<(BracketKind, usize)> = Vec::new();
     for (offset, &byte) in bytes.iter().enumerate() {
         let Some((kind, opens)) = bracket_char_kind(byte) else {
@@ -673,6 +799,14 @@ fn bracket_highlight(text: &str, offset: usize) -> Highlight {
     }
 }
 
+fn highlights_for_match(text: &str, matched: (usize, usize, usize)) -> Vec<Highlight> {
+    let (open_offset, close_offset, _) = matched;
+    vec![
+        bracket_highlight(text, open_offset),
+        bracket_highlight(text, close_offset),
+    ]
+}
+
 /// Returns highlights for both brackets of the pair at the caret position.
 /// Positions use the editor's UTF-16 columns, and the result is empty when no
 /// bracket is adjacent to the caret or the bracket is not part of a valid pair.
@@ -687,26 +821,24 @@ pub fn bracket_pair_highlights(doc: &Document, at: Position) -> Vec<Highlight> {
     let Some((open_offset, close_offset, _)) = find_bracket_match(bytes, target_offset) else {
         return Vec::new();
     };
-    vec![
-        bracket_highlight(&doc.text, open_offset),
-        bracket_highlight(&doc.text, close_offset),
-    ]
+    highlights_for_match(&doc.text, (open_offset, close_offset, 0))
 }
 
-/// Describes the bracket at `at`, including the matched bracket's position and
-/// this pair's nesting depth. Returns `None` when the character at `at` is not
-/// one of `()[]{}`.
-pub fn bracket_hover(doc: &Document, at: Position) -> Option<Hover> {
-    let offset = text::offset(&doc.text, at)?;
-    let byte = *doc.text.as_bytes().get(offset)?;
-    let (kind, opens) = bracket_char_kind(byte)?;
+fn hover_for_bracket(
+    doc: &Document,
+    offset: usize,
+    byte: u8,
+    kind: BracketKind,
+    opens: bool,
+    matched: Option<(usize, usize, usize)>,
+) -> Hover {
     let kind_name = match kind {
         BracketKind::Paren => "圆括号",
         BracketKind::Square => "方括号",
         BracketKind::Curly => "花括号",
         _ => "括号",
     };
-    let body = match find_bracket_match(doc.text.as_bytes(), offset) {
+    let body = match matched {
         Some((open_offset, close_offset, depth)) => {
             let mate_offset = if opens { close_offset } else { open_offset };
             let mate = text::position(&doc.text, mate_offset);
@@ -726,7 +858,18 @@ pub fn bracket_hover(doc: &Document, at: Position) -> Option<Hover> {
             byte as char, kind_name
         ),
     };
-    Some(Hover::new(body).range(char_range(&doc.text, offset)))
+    Hover::new(body).range(char_range(&doc.text, offset))
+}
+
+/// Describes the bracket at `at`, including the matched bracket's position and
+/// this pair's nesting depth. Returns `None` when the character at `at` is not
+/// one of `()[]{}`.
+pub fn bracket_hover(doc: &Document, at: Position) -> Option<Hover> {
+    let offset = text::offset(&doc.text, at)?;
+    let byte = *doc.text.as_bytes().get(offset)?;
+    let (kind, opens) = bracket_char_kind(byte)?;
+    let matched = find_bracket_match(doc.text.as_bytes(), offset);
+    Some(hover_for_bracket(doc, offset, byte, kind, opens, matched))
 }
 
 fn position_in_range(visible: &Range, at: &Position) -> bool {
@@ -736,32 +879,51 @@ fn position_in_range(visible: &Range, at: &Position) -> bool {
 
 /// Returns one inlay hint after every opening `()[]{}` bracket in the visible
 /// range, showing its nesting depth (the outermost bracket is 1). Mismatched
-/// closing brackets are ignored and do not pop the stack.
+/// closing brackets are ignored and do not pop the stack. Positions are tracked
+/// incrementally in one pass and the scan stops as soon as it passes the end of
+/// the visible range.
 pub fn depth_inlay_hints(doc: &Document, range: Range) -> Vec<InlayHint> {
     let mut stack: Vec<BracketKind> = Vec::new();
     let mut hints: Vec<InlayHint> = Vec::new();
-    for (offset, &byte) in doc.text.as_bytes().iter().enumerate() {
-        let Some((kind, opens)) = bracket_char_kind(byte) else {
-            continue;
+    let mut line: u32 = 0;
+    let mut character: u32 = 0;
+    for ch in doc.text.chars() {
+        let is_newline = ch == '\n';
+        let after = if is_newline {
+            Position::new(line + 1, 0)
+        } else {
+            Position::new(line, character + ch.len_utf16() as u32)
         };
-        if opens {
-            stack.push(kind);
-            let depth = stack.len();
-            let position = text::position(&doc.text, offset + 1);
-            if position_in_range(&range, &position) {
-                hints.push(
-                    InlayHint::new(position, depth.to_string())
-                        .kind(InlayKind::Other)
-                        .tooltip(format!("括号嵌套层级：{depth}（从 1 开始）"))
-                        .padding_left()
-                        .padding_right(),
-                );
-                if hints.len() >= MAX_INLAY_HINTS {
-                    break;
+        if cmp_position(&after, &range.end) == Ordering::Greater {
+            break;
+        }
+        if !is_newline && ch.is_ascii() {
+            if let Some((kind, opens)) = bracket_char_kind(ch as u8) {
+                if opens {
+                    stack.push(kind);
+                    if position_in_range(&range, &after) {
+                        let depth = stack.len();
+                        hints.push(
+                            InlayHint::new(after, depth.to_string())
+                                .kind(InlayKind::Other)
+                                .tooltip(format!("括号嵌套层级：{depth}（从 1 开始）"))
+                                .padding_left()
+                                .padding_right(),
+                        );
+                        if hints.len() >= MAX_INLAY_HINTS {
+                            break;
+                        }
+                    }
+                } else if stack.last() == Some(&kind) {
+                    stack.pop();
                 }
             }
-        } else if stack.last() == Some(&kind) {
-            stack.pop();
+        }
+        if is_newline {
+            line += 1;
+            character = 0;
+        } else {
+            character = after.character;
         }
     }
     hints
@@ -1032,6 +1194,8 @@ mod tests {
             PaletteId::Pastel,
             PaletteId::Vivid,
             PaletteId::Solarized,
+            PaletteId::Contrast,
+            PaletteId::Colorblind,
         ] {
             let colors = palette.colors();
             assert_eq!(colors.len(), PALETTE_SIZE);
@@ -1292,6 +1456,7 @@ mod tests {
         let defaults = Settings::default();
         assert!(!defaults.hover_info);
         assert!(!defaults.depth_hints);
+        assert!(defaults.disabled_languages.is_empty());
 
         let nodes = vec![
             span("Program", 0, 0, 8, None),
@@ -1407,10 +1572,49 @@ mod tests {
         assert_eq!(PaletteId::from_key("pastel"), PaletteId::Pastel);
         assert_eq!(PaletteId::from_key("vivid"), PaletteId::Vivid);
         assert_eq!(PaletteId::from_key("solarized"), PaletteId::Solarized);
+        assert_eq!(PaletteId::from_key("contrast"), PaletteId::Contrast);
+        assert_eq!(PaletteId::from_key("colorblind"), PaletteId::Colorblind);
         assert_eq!(PaletteId::from_key("unknown"), PaletteId::Classic);
+        assert_eq!(PaletteId::Contrast.key(), "contrast");
+        assert_eq!(PaletteId::Colorblind.key(), "colorblind");
         assert_eq!(Algorithm::from_key("depth"), Algorithm::Depth);
         assert_eq!(Algorithm::from_key("line"), Algorithm::Line);
         assert_eq!(Algorithm::from_key("unknown"), Algorithm::Line);
+    }
+
+    #[test]
+    fn disabled_languages_are_matched_case_insensitively_and_suppress_marks() {
+        let settings = Settings {
+            disabled_languages: "json; yaml , ,".into(),
+            ..Default::default()
+        };
+        assert!(settings.language_disabled("JSON"));
+        assert!(settings.language_disabled("yaml"));
+        assert!(!settings.language_disabled("javascript"));
+        assert!(!settings.language_disabled(""));
+
+        let all = Settings {
+            disabled_languages: "*".into(),
+            ..Default::default()
+        };
+        assert!(all.language_disabled("javascript"));
+
+        let nodes = vec![
+            span("Program", 0, 0, 2, None),
+            node("(", 0, 0, Some(0)),
+            node(")", 0, 1, Some(0)),
+        ];
+        let req = request(nodes, vec![range(0, 0, 2)]);
+        let disabled = Settings {
+            disabled_languages: "javascript".into(),
+            ..Default::default()
+        };
+        assert!(rainbow_marks_with(&req, &disabled).is_empty());
+        let enabled = Settings {
+            disabled_languages: "python".into(),
+            ..Default::default()
+        };
+        assert_eq!(rainbow_marks_with(&req, &enabled).len(), 2);
     }
 
     fn document(text: &str) -> Document {
@@ -1596,5 +1800,40 @@ mod tests {
 
         let plain = document("hello");
         assert!(depth_inlay_hints(&plain, range(0, 0, 5)).is_empty());
+    }
+
+    #[test]
+    fn depth_hints_track_multiline_utf16_positions_and_stop_at_range_end() {
+        let doc = document("😀(\r\n  [x]\r\n)");
+        let whole = Range {
+            start: position(0, 0),
+            end: position(3, 0),
+        };
+        let hints = depth_inlay_hints(&doc, whole);
+        assert_eq!(hints.len(), 2);
+        assert_eq!(hints[0].position, position(0, 3));
+        assert_eq!(hints[0].label, "1");
+        assert_eq!(hints[1].position, position(1, 3));
+        assert_eq!(hints[1].label, "2");
+
+        let clipped_doc = document("(a) [b]");
+        let clipped = depth_inlay_hints(&clipped_doc, range(0, 0, 3));
+        assert_eq!(clipped.len(), 1);
+        assert_eq!(clipped[0].position, position(0, 1));
+    }
+
+    #[test]
+    fn bracket_cache_reuses_entries_and_invalidates_by_version() {
+        let doc = document("((x))");
+        let mut cache = BracketCache::default();
+        assert_eq!(cache.match_at(&doc, 0), Some((0, 4, 1)));
+        assert_eq!(cache.match_at(&doc, 4), Some((0, 4, 1)));
+
+        let changed = Document {
+            version: 2,
+            text: "(x)".into(),
+            ..doc.clone()
+        };
+        assert_eq!(cache.match_at(&changed, 0), Some((0, 2, 1)));
     }
 }

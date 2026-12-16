@@ -12,6 +12,10 @@
   "High-saturation, high-contrast colors that make nested brackets stand out immediately.": "高饱和度、强对比的 12 色组合，让嵌套括号一眼就能区分。",
   "Solarized": "Solarized",
   "A balanced palette inspired by the Solarized theme, matching its dark and light backgrounds.": "参考 Solarized 主题设计的 12 色组合，与其深色和浅色背景协调搭配。",
+  "High contrast": "高对比",
+  "Maximum-contrast colors for bright rooms and low-quality displays; every entry stays vivid in both dark and light themes.": "适合明亮环境和低质量显示屏的最大对比度配色；在深色和浅色主题下都保持醒目。",
+  "Colorblind-friendly": "色弱友好",
+  "A palette based on the Okabe-Ito and Paul Tol colorblind-safe colors, using distinct hues and lightness so red/green differences are never the only cue.": "基于 Okabe-Ito 和 Paul Tol 色弱友好配色的调色板，使用不同的色相和明度，不再只依赖红绿差异来区分括号。",
   "Coloring mode": "着色模式",
   "Controls how colors are assigned across bracket pairs: Line spreads colors across a line so neighbors differ; Nesting depth gives brackets at the same nesting level the same color.": "控制括号对的配色方式：“按行”让同一行相邻的括号颜色不同；“嵌套深度”让同一层的括号颜色相同。",
   "Line": "按行",
@@ -29,5 +33,7 @@
   "Show bracket hover info": "显示括号悬停提示",
   "When the pointer is on a bracket, show a hover popup with the bracket type, the matching bracket's line and column, and this pair's nesting depth. Disable this to keep hover popups focused on language-server information.": "当鼠标指针停在括号上时，在悬停弹窗中显示括号类型、匹配括号所在的行和列以及该对括号的嵌套层级。关闭后悬停弹窗只保留语言服务器提供的信息。",
   "Show nesting depth hints": "显示嵌套层级提示",
-  "Show a small number after each opening bracket ((), [], {}) giving its nesting depth, where the outermost bracket is 1. These inline hints appear next to the editor's language-server inlay hints and update as the document changes.": "在每个开始括号 ()、[]、{} 后显示一个小数字，表示它的嵌套层级（最外层为 1）。这些内联提示会与编辑器的语言服务器内联提示一起显示，并随文档变化更新。"
+  "Show a small number after each opening bracket ((), [], {}) giving its nesting depth, where the outermost bracket is 1. These inline hints appear next to the editor's language-server inlay hints and update as the document changes.": "在每个开始括号 ()、[]、{} 后显示一个小数字，表示它的嵌套层级（最外层为 1）。这些内联提示会与编辑器的语言服务器内联提示一起显示，并随文档变化更新。",
+  "Disabled languages": "禁用的语言",
+  "Comma-separated editor language IDs where all Rainbow Brackets features are disabled (for example: json, yaml, markdown, plaintext). Use * to disable everywhere. IDs are case-insensitive; leave empty to enable everywhere.": "以逗号分隔的编辑器语言 ID，列出的语言会关闭 Rainbow Brackets 的全部功能（例如：json, yaml, markdown, plaintext）。使用 * 表示在所有语言中禁用。语言 ID 不区分大小写；留空表示全部启用。"
 }
