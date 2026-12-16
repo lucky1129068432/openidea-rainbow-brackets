@@ -13,7 +13,7 @@ wasm = "dist/plugin.wasm"
 required = ["editor.read"]
 
 [[contributes.providers]]
-kinds = ["syntax-decorations", "document-highlights"]
+kinds = ["syntax-decorations", "document-highlights", "hover", "inlay-hints"]
 languages = ["*"]
 
 [[contributes.commands]]

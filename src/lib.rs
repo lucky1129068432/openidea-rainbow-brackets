@@ -3,8 +3,10 @@
 //! The plugin implements the `syntax-decorations` provider: the IDE hands it a
 //! bounded syntax snapshot of the visible editor ranges and the plugin answers
 //! with foreground marks. It also implements `document-highlights` to mark the
-//! matching bracket pair next to the caret, and provides an `open-settings`
-//! command with a status-bar entry for quick access to its settings page.
+//! matching bracket pair next to the caret, `hover` to describe the bracket
+//! under the pointer, and `inlay-hints` to show nesting-depth numbers after
+//! opening brackets. It also provides an `open-settings` command with a
+//! status-bar entry for quick access to its settings page.
 //!
 //! Users can choose a colour palette, a colouring mode, and individual rules
 //! through the plugin's `settings.schema.json` page:
@@ -25,6 +27,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
 use openidea_plugin::host;
+use openidea_plugin::hover::{Hover, HoverProvider};
+use openidea_plugin::inlay_hints::{InlayHint, InlayHints, InlayKind};
 use openidea_plugin::language_features::{Document, Highlight, LanguageFeatures};
 use openidea_plugin::syntax_decorations::{
     SyntaxDecorationRequest, SyntaxDecorations, SyntaxMark, SyntaxNode,
@@ -108,6 +112,9 @@ pub const LINE_STRIDE: usize = 7;
 /// The host keeps at most this many marks per request.
 pub const MAX_MARKS: usize = 10_000;
 
+/// The host keeps at most this many inlay hints per request.
+pub const MAX_INLAY_HINTS: usize = 10_000;
+
 /// Command id declared in `plugin.toml` for opening the plugin settings page.
 pub const OPEN_SETTINGS_COMMAND: &str = "open-settings";
 
@@ -183,6 +190,8 @@ pub struct Settings {
     pub match_only: bool,
     pub angle_brackets: bool,
     pub tag_pairs: bool,
+    pub hover_info: bool,
+    pub depth_hints: bool,
 }
 
 impl Default for Settings {
@@ -194,6 +203,8 @@ impl Default for Settings {
             match_only: false,
             angle_brackets: true,
             tag_pairs: true,
+            hover_info: true,
+            depth_hints: true,
         }
     }
 }
@@ -220,6 +231,12 @@ impl Settings {
         }
         if let Some(value) = host::setting_bool("tagPairs") {
             settings.tag_pairs = value;
+        }
+        if let Some(value) = host::setting_bool("hoverInfo") {
+            settings.hover_info = value;
+        }
+        if let Some(value) = host::setting_bool("depthHints") {
+            settings.depth_hints = value;
         }
         settings
     }
@@ -315,8 +332,9 @@ fn classify_node(nodes: &[SyntaxNode], index: usize) -> Option<(BracketKind, boo
     classify(&node.name, parent)
 }
 
-/// The plugin: static rainbow colouring, live matching-pair highlights, and a
-/// command that opens its settings page.
+/// The plugin: static rainbow colouring, live matching-pair highlights, bracket
+/// hover details, nesting-depth inlay hints, and a command that opens its
+/// settings page.
 #[derive(Default)]
 pub struct RainbowBrackets;
 
@@ -352,7 +370,33 @@ impl LanguageFeatures for RainbowBrackets {
     }
 }
 
-openidea_plugin::register_plugin!(RainbowBrackets, syntax_decorations, language_features);
+impl HoverProvider for RainbowBrackets {
+    fn hover(&mut self, doc: &Document, at: Position) -> Option<Hover> {
+        let settings = Settings::from_host();
+        if !(settings.enabled && settings.hover_info) {
+            return None;
+        }
+        bracket_hover(doc, at)
+    }
+}
+
+impl InlayHints for RainbowBrackets {
+    fn inlay_hints(&mut self, doc: &Document, range: Range) -> Vec<InlayHint> {
+        let settings = Settings::from_host();
+        if !(settings.enabled && settings.depth_hints) {
+            return Vec::new();
+        }
+        depth_inlay_hints(doc, range)
+    }
+}
+
+openidea_plugin::register_plugin!(
+    RainbowBrackets,
+    syntax_decorations,
+    language_features,
+    hover,
+    inlay_hints
+);
 
 /// Builds the marks for one request with the default settings. Exposed for
 /// tests and reuse.
@@ -590,12 +634,7 @@ fn bracket_near_caret(bytes: &[u8], offset: usize) -> Option<(usize, BracketKind
 /// Finds the matching bracket for the bracket at `target_offset` using a
 /// nesting-aware stack. Only the target pair is returned; an unmatched or
 /// mismatched bracket returns `None`.
-fn find_bracket_pair(
-    bytes: &[u8],
-    target_offset: usize,
-    target_kind: BracketKind,
-    target_opens: bool,
-) -> Option<(usize, usize)> {
+fn find_bracket_match(bytes: &[u8], target_offset: usize) -> Option<(usize, usize, usize)> {
     let mut stack: Vec<(BracketKind, usize)> = Vec::new();
     for (offset, &byte) in bytes.iter().enumerate() {
         let Some((kind, opens)) = bracket_char_kind(byte) else {
@@ -609,13 +648,11 @@ fn find_bracket_pair(
                 .is_some_and(|&(open_kind, _)| open_kind == kind)
             {
                 let (_, open_offset) = stack.pop().expect("stack is non-empty");
+                let depth = stack.len() + 1;
                 if open_offset == target_offset || offset == target_offset {
-                    return Some((open_offset, offset));
+                    return Some((open_offset, offset, depth));
                 }
             } else if offset == target_offset {
-                return None;
-            }
-            if target_opens && target_kind == kind && offset == target_offset {
                 return None;
             }
         }
@@ -623,11 +660,15 @@ fn find_bracket_pair(
     None
 }
 
-fn bracket_highlight(text: &str, offset: usize) -> Highlight {
+fn char_range(text: &str, offset: usize) -> Range {
     let start = text::position(text, offset);
     let end = text::position(text, offset + 1);
+    Range { start, end }
+}
+
+fn bracket_highlight(text: &str, offset: usize) -> Highlight {
     Highlight {
-        range: Range { start, end },
+        range: char_range(text, offset),
         kind: "text".into(),
     }
 }
@@ -640,19 +681,90 @@ pub fn bracket_pair_highlights(doc: &Document, at: Position) -> Vec<Highlight> {
         return Vec::new();
     };
     let bytes = doc.text.as_bytes();
-    let Some((target_offset, target_kind, target_opens)) = bracket_near_caret(bytes, offset)
-    else {
+    let Some((target_offset, _, _)) = bracket_near_caret(bytes, offset) else {
         return Vec::new();
     };
-    let Some((open_offset, close_offset)) =
-        find_bracket_pair(bytes, target_offset, target_kind, target_opens)
-    else {
+    let Some((open_offset, close_offset, _)) = find_bracket_match(bytes, target_offset) else {
         return Vec::new();
     };
     vec![
         bracket_highlight(&doc.text, open_offset),
         bracket_highlight(&doc.text, close_offset),
     ]
+}
+
+/// Describes the bracket at `at`, including the matched bracket's position and
+/// this pair's nesting depth. Returns `None` when the character at `at` is not
+/// one of `()[]{}`.
+pub fn bracket_hover(doc: &Document, at: Position) -> Option<Hover> {
+    let offset = text::offset(&doc.text, at)?;
+    let byte = *doc.text.as_bytes().get(offset)?;
+    let (kind, opens) = bracket_char_kind(byte)?;
+    let kind_name = match kind {
+        BracketKind::Paren => "圆括号",
+        BracketKind::Square => "方括号",
+        BracketKind::Curly => "花括号",
+        _ => "括号",
+    };
+    let body = match find_bracket_match(doc.text.as_bytes(), offset) {
+        Some((open_offset, close_offset, depth)) => {
+            let mate_offset = if opens { close_offset } else { open_offset };
+            let mate = text::position(&doc.text, mate_offset);
+            let mate_symbol = doc.text.as_bytes()[mate_offset] as char;
+            format!(
+                "**Rainbow Brackets**\n\n括号：`{}`（{}）\n\n匹配括号：`{}`，第 {} 行第 {} 列\n\n嵌套层级：{}",
+                byte as char,
+                kind_name,
+                mate_symbol,
+                mate.line + 1,
+                mate.character + 1,
+                depth
+            )
+        }
+        None => format!(
+            "**Rainbow Brackets**\n\n括号：`{}`（{}）\n\n未找到匹配的括号",
+            byte as char, kind_name
+        ),
+    };
+    Some(Hover::new(body).range(char_range(&doc.text, offset)))
+}
+
+fn position_in_range(visible: &Range, at: &Position) -> bool {
+    cmp_position(&visible.start, at) != Ordering::Greater
+        && cmp_position(at, &visible.end) != Ordering::Greater
+}
+
+/// Returns one inlay hint after every opening `()[]{}` bracket in the visible
+/// range, showing its nesting depth (the outermost bracket is 1). Mismatched
+/// closing brackets are ignored and do not pop the stack.
+pub fn depth_inlay_hints(doc: &Document, range: Range) -> Vec<InlayHint> {
+    let mut stack: Vec<BracketKind> = Vec::new();
+    let mut hints: Vec<InlayHint> = Vec::new();
+    for (offset, &byte) in doc.text.as_bytes().iter().enumerate() {
+        let Some((kind, opens)) = bracket_char_kind(byte) else {
+            continue;
+        };
+        if opens {
+            stack.push(kind);
+            let depth = stack.len();
+            let position = text::position(&doc.text, offset + 1);
+            if position_in_range(&range, &position) {
+                hints.push(
+                    InlayHint::new(position, depth.to_string())
+                        .kind(InlayKind::Other)
+                        .tooltip(format!("括号嵌套层级：{depth}（从 1 开始）"))
+                        .padding_left()
+                        .padding_right(),
+                );
+                if hints.len() >= MAX_INLAY_HINTS {
+                    break;
+                }
+            }
+        } else if stack.last() == Some(&kind) {
+            stack.pop();
+        }
+    }
+    hints
 }
 
 fn pair_brackets(nodes: &[SyntaxNode], brackets: &[usize]) -> (Vec<Option<usize>>, Vec<bool>) {
@@ -1387,5 +1499,98 @@ mod tests {
         let doc = document("let x = 1;");
         assert!(bracket_pair_highlights(&doc, position(0, 4)).is_empty());
         assert!(bracket_pair_highlights(&doc, position(5, 0)).is_empty());
+    }
+
+    #[test]
+    fn hover_on_bracket_describes_pair_and_nesting_depth() {
+        let doc = document("let x = ((1 + 2));");
+
+        let outer = bracket_hover(&doc, position(0, 8)).expect("outer bracket hover");
+        assert_eq!(outer.range, Some(range(0, 8, 9)));
+        assert!(outer.markdown.contains("圆括号"));
+        assert!(outer.markdown.contains("匹配括号：`)`，第 1 行第 17 列"));
+        assert!(outer.markdown.contains("嵌套层级：1"));
+
+        let inner = bracket_hover(&doc, position(0, 9)).expect("inner bracket hover");
+        assert!(inner.markdown.contains("匹配括号：`)`，第 1 行第 16 列"));
+        assert!(inner.markdown.contains("嵌套层级：2"));
+
+        let close = bracket_hover(&doc, position(0, 15)).expect("closing bracket hover");
+        assert_eq!(close.range, Some(range(0, 15, 16)));
+        assert!(close.markdown.contains("匹配括号：`(`，第 1 行第 10 列"));
+        assert!(close.markdown.contains("嵌套层级：2"));
+    }
+
+    #[test]
+    fn hover_reports_unmatched_brackets_and_utf16_columns() {
+        let unmatched = document("(]");
+        let hover = bracket_hover(&unmatched, position(0, 0)).expect("unmatched hover");
+        assert!(hover.markdown.contains("未找到匹配的括号"));
+        let stray_close = bracket_hover(&unmatched, position(0, 1)).expect("stray close hover");
+        assert!(stray_close.markdown.contains("未找到匹配的括号"));
+        assert!(bracket_hover(&unmatched, position(0, 2)).is_none());
+
+        let emoji = document("😀(\n)");
+        let hover = bracket_hover(&emoji, position(0, 2)).expect("emoji line hover");
+        assert_eq!(hover.range, Some(range(0, 2, 3)));
+        assert!(hover.markdown.contains("匹配括号：`)`，第 2 行第 1 列"));
+        assert!(hover.markdown.contains("嵌套层级：1"));
+
+        let plain = document("let x = 1;");
+        assert!(bracket_hover(&plain, position(0, 4)).is_none());
+    }
+
+    #[test]
+    fn depth_hints_show_after_each_opening_bracket() {
+        let doc = document("((x)) [y]");
+        let hints = depth_inlay_hints(&doc, range(0, 0, 10));
+        let positions: Vec<(Position, &str, InlayKind)> = hints
+            .iter()
+            .map(|hint| (hint.position, hint.label.as_str(), hint.kind))
+            .collect();
+        assert_eq!(
+            positions,
+            vec![
+                (position(0, 1), "1", InlayKind::Other),
+                (position(0, 2), "2", InlayKind::Other),
+                (position(0, 7), "1", InlayKind::Other),
+            ]
+        );
+        assert!(hints.iter().all(|hint| hint.padding_left && hint.padding_right));
+        assert!(hints[1]
+            .tooltip
+            .as_deref()
+            .is_some_and(|tooltip| tooltip.contains("嵌套层级：2")));
+    }
+
+    #[test]
+    fn depth_hints_use_a_strict_stack_and_respect_visible_ranges() {
+        let doc = document("([)]{");
+        let hints = depth_inlay_hints(&doc, range(0, 0, 6));
+        let labels: Vec<&str> = hints.iter().map(|hint| hint.label.as_str()).collect();
+        // The stray `)` does not pop `[` or `(`; `]` closes `[`, leaving `(` open,
+        // so the final `{` is still nested one level deep.
+        assert_eq!(labels, vec!["1", "2", "2"]);
+
+        let reset = document("(x){");
+        let reset_hints = depth_inlay_hints(&reset, range(0, 0, 4));
+        let labels: Vec<&str> = reset_hints
+            .iter()
+            .map(|hint| hint.label.as_str())
+            .collect();
+        assert_eq!(labels, vec!["1", "1"]);
+
+        let clipped = depth_inlay_hints(&doc, range(0, 0, 1));
+        assert_eq!(clipped.len(), 1);
+        assert_eq!(clipped[0].position, position(0, 1));
+
+        let emoji = document("😀(x)");
+        let hints = depth_inlay_hints(&emoji, range(0, 0, 5));
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[0].position, position(0, 3));
+        assert_eq!(hints[0].label, "1");
+
+        let plain = document("hello");
+        assert!(depth_inlay_hints(&plain, range(0, 0, 5)).is_empty());
     }
 }

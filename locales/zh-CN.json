@@ -25,5 +25,9 @@
   "Color matched pairs only": "只为配对的括号着色",
   "When enabled, only brackets that have a matching partner are colored; unmatched brackets keep the editor's default color. When disabled, every recognized bracket is colored by its position.": "开启后，只有成功配对的括号才会着色，未配对的括号保持编辑器默认颜色。关闭后，所有识别到的括号都会按位置着色。",
   "Rainbow Brackets: Open Settings": "Rainbow Brackets：打开设置",
-  "Open Rainbow Brackets settings": "打开 Rainbow Brackets 插件设置"
+  "Open Rainbow Brackets settings": "打开 Rainbow Brackets 插件设置",
+  "Show bracket hover info": "显示括号悬停提示",
+  "When the pointer is on a bracket, show a hover popup with the bracket type, the matching bracket's line and column, and this pair's nesting depth. Disable this to keep hover popups focused on language-server information.": "当鼠标指针停在括号上时，在悬停弹窗中显示括号类型、匹配括号所在的行和列以及该对括号的嵌套层级。关闭后悬停弹窗只保留语言服务器提供的信息。",
+  "Show nesting depth hints": "显示嵌套层级提示",
+  "Show a small number after each opening bracket ((), [], {}) giving its nesting depth, where the outermost bracket is 1. These inline hints appear next to the editor's language-server inlay hints and update as the document changes.": "在每个开始括号 ()、[]、{} 后显示一个小数字，表示它的嵌套层级（最外层为 1）。这些内联提示会与编辑器的语言服务器内联提示一起显示，并随文档变化更新。"
 }
