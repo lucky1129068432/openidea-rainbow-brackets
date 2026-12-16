@@ -1,0 +1,125 @@
+# 跨机器打包、签名与发布到 OpenIDEA 插件市场
+
+本文档说明换一台电脑后如何恢复发布能力，以及以后发布新版本的步骤。打包与验签脚本已经放在 `scripts/` 中，不需要依赖临时电脑上的脚本。
+
+## 需要长期保管的东西
+
+1. **源码仓库**：<https://github.com/lucky1129068432/openidea-rainbow-brackets>（公开仓库，MIT）。
+2. **发布者私钥**：当前机器上是 `D:\deepseek\lucky.key`，内容是一个 base64 编码的 32 字节 Ed25519 种子。
+   - 这是发布者身份的唯一凭证，**不要提交到 Git、不要贴到聊天/Issue/PR**；`.gitignore` 已忽略 `*.key`。
+   - 请把它备份到密码管理器或加密存储中；如果丢失，只能更换 publisher key、重新走市场登记。
+   - 对应的公开密钥是 `oSepTjePsp7Yb3PrKFY1O4FpsYQfxFeVVxMPwy8g2bg=`，已经登记在 `publishers/lucky.toml`，`scripts/package.py` 也会校验私钥推导出的公钥必须与之相等。
+3. **GitHub 账号凭据**：账号 `lucky1129068432` 的登录信息（推荐用 `gh auth login`，或设置具有 `repo` 权限的 `GITHUB_TOKEN` / `GitHub_Token`）。用来创建 Release、更新 `openidea-plugins` fork 并提交市场登记 PR。
+4. **市场 fork**：<https://github.com/lucky1129068432/openidea-plugins>，以及上游仓库 `l0ng-ai/openidea-plugins`。
+
+## 新电脑首次准备
+
+### 1. 克隆项目
+
+```powershell
+git clone https://github.com/lucky1129068432/openidea-rainbow-brackets.git
+cd openidea-rainbow-brackets
+```
+
+OpenIDEA 的 Rust SDK 已随仓库放在 `vendor/openidea-plugin`，不需要另外克隆 OpenIDEA 仓库。
+
+### 2. 安装 Rust 和 wasm 目标
+
+```powershell
+rustup target add wasm32-wasip2
+# Windows 上没有 MSVC Build Tools 时，用 GNU 工具链：
+rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+rustup target add wasm32-wasip2 --toolchain stable-x86_64-pc-windows-gnu
+```
+
+Linux/macOS 一般只需 `rustup target add wasm32-wasip2`。
+
+### 3. 安装 Python 依赖
+
+需要 Python 3.11+，在项目根目录执行：
+
+```powershell
+python -m pip install -r scripts/requirements.txt
+```
+
+### 4. 恢复签名私钥
+
+把备份的 `lucky.key` 放到项目目录之外，例如 `%USERPROFILE%\.openidea\lucky.key`，然后任选一种方式：
+
+```powershell
+# 方式 A：使用默认位置 ~/.openidea/lucky.key
+# 方式 B：显式指定位置
+$env:OPENIDEA_KEY_FILE = "D:\secure\lucky.key"
+# 方式 C：只在当前会话设置（也可以用于 CI secret）
+$env:OPENIDEA_KEY_B64 = "<base64 编码的 32 字节 seed>"
+```
+
+### 5. 登录 GitHub
+
+```powershell
+gh auth login
+```
+
+或者设置环境变量 `$env:GITHUB_TOKEN`（或 `$env:GitHub_Token`），token 需要能读写 `lucky1129068432` 的仓库，并能向 `openidea-plugins` 提交 PR（classic PAT 的 `repo` scope 即可）。不要把 token 写进仓库。
+
+## 日常打包和验签
+
+在项目根目录执行：
+
+```powershell
+# Windows
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
+python scripts/package.py
+python scripts/verify.py
+```
+
+Linux/macOS：
+
+```bash
+bash scripts/build.sh
+python3 scripts/package.py
+python3 scripts/verify.py
+```
+
+`scripts/package.py` 会读取 `plugin.toml`，按官方规则计算 digest、用 `lucky.key` 签名并生成：
+
+```
+dist/lucky.rainbow-brackets-<version>.oiplugin
+```
+
+输出中会打印 `digest`、`sha256`、文件大小和公钥。`scripts/verify.py` 会解包归档，重新计算 digest、用登记公钥验签，并检查 `LICENSE` 中包含 MIT、Apache-2.0 和 OpenIDEA 归属声明。
+
+## 发布新版本
+
+1. 修改 `plugin.toml` 的 `version`（建议同时同步 `Cargo.toml` 的 `version`），更新文档和 `LICENSE`（如果新增第三方组件）。
+2. 运行 `scripts/build.ps1`（或 `build.sh`），再运行 `scripts/package.py` 和 `scripts/verify.py`。
+3. 创建 GitHub Release 并上传安装包：
+   - 网页方式：在项目仓库创建 tag `v<version>` 和 Release，把 `dist/lucky.rainbow-brackets-<version>.oiplugin` 作为附件上传。
+   - 或使用 GitHub CLI：
+
+     ```powershell
+     gh release create v<version> dist/lucky.rainbow-brackets-<version>.oiplugin `
+       --title "v<version>" --notes "Release notes..."
+     ```
+
+4. 更新市场登记仓库：
+   - 在 `lucky1129068432/openidea-plugins` 从上游 `main` 建一个新分支；
+   - `publishers/lucky.toml` 已经存在，通常不需要改；
+   - 在 `plugins/lucky.rainbow-brackets.toml` 的 `[[versions]]` 下**追加**新版本条目（不要改已经发布的旧版本）：
+
+     ```toml
+     [[versions]]
+     version = "<version>"
+     package = "https://github.com/lucky1129068432/openidea-rainbow-brackets/releases/download/v<version>/lucky.rainbow-brackets-<version>.oiplugin"
+     sha256 = "<package.py 输出的 sha256>"
+     ```
+
+   - 从 fork 分支向 `l0ng-ai/openidea-plugins:main` 提交 PR，等待自动 CI 和维护者审核。
+
+> 如果某个版本尚未被市场接受合并，需要修复包内容（例如修正许可证），可以替换该版本 Release 的附件，并更新登记文件中的 `sha256`；如果版本已经被合并/发布，则应该升级版本号，不要覆盖已发布版本。
+
+## 安全提醒
+
+- 私钥、token 只保存在密码管理器、本机凭据或 CI Secret 中，不进入 Git 历史。
+- 发布后建议在另一台电脑上用 `git clone` 和上述流程试跑一次，确认没有遗漏本机环境。
+- 如果以后想做到“任何电脑点一下按钮就发布”，可以再增加 GitHub Actions：把私钥放到 Actions Secret `OPENIDEA_KEY_B64`，由 workflow 执行构建、打包、验签和创建 Release；市场登记 PR 再使用单独的受限 token。这样签名私钥就不需要复制到每台电脑。

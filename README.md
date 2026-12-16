@@ -64,9 +64,23 @@ openidea-plugin build
 
 修改代码后的循环：`cargo build --release --target wasm32-wasip2` → 复制到 `dist/plugin.wasm` → Settings › Plugins 中对该插件点 **Reload from disk**（或执行 Reload Plugins）。
 
+## 打包、签名与发布
+
+跨机器（换电脑后）打包、签名和发布到 OpenIDEA 插件市场的完整步骤见 [PUBLISHING.md](PUBLISHING.md)。常用命令：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1  # 或 Linux/macOS: bash scripts/build.sh
+python scripts/package.py   # 生成 dist/lucky.rainbow-brackets-<version>.oiplugin
+python scripts/verify.py    # 用登记公钥验签并检查许可证声明
+```
+
+签名私钥不随项目保存，需要单独备份，并通过 `OPENIDEA_KEY_FILE`、`OPENIDEA_KEY_B64` 或默认的 `~/.openidea/lucky.key` 提供。
+
 ## 文件
 
 - `plugin.toml`：插件清单（id `lucky.rainbow-brackets`，贡献 `syntax-decorations` provider 与 `editor.read` 权限）
 - `src/lib.rs`：插件实现和单元测试
 - `vendor/openidea-plugin/`：OpenIDEA Rust 插件 SDK v0.1.60
 - `locales/zh-CN.json`：中文名称/描述
+- `scripts/`：构建、打包签名和验签脚本
+- `PUBLISHING.md`：跨机器发布与市场登记说明
