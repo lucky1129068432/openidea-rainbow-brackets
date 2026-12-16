@@ -78,6 +78,8 @@ python scripts/verify.py    # 用登记公钥验签并检查许可证声明
 
 仓库同时配置了 GitHub Actions 一键发布：在 GitHub 的 **Actions → Publish to OpenIDEA Marketplace → Run workflow** 运行即可（支持 `dry_run` 试跑），详见 [PUBLISHING.md](PUBLISHING.md)。
 
+发布新版本时，请先在 [CHANGELOG.md](CHANGELOG.md) 和 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md) 顶部添加 `## <version>` 小节，插件详情页的 **What's New** 会展示新版本功能；工作流会校验当前版本小节并将英文小节写入 GitHub Release 说明。
+
 ## 文件
 
 - `plugin.toml`：插件清单（id `lucky.rainbow-brackets`，贡献 `syntax-decorations` provider 与 `editor.read` 权限）

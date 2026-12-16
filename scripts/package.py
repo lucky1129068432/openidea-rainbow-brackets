@@ -43,9 +43,10 @@ def discover_digest_files(root: Path, manifest: dict) -> list[str]:
     """Return the files covered by the package digest, in sorted order.
 
     This mirrors the OpenIDEA host's package_files set for this plugin:
-    the compiled Wasm, the description markdown and its localized siblings,
-    files under locales/, and plugin.toml itself. README.md and LICENSE are
-    stored in the archive but are not part of the digest.
+    the compiled Wasm, the description/change-notes markdown and their
+    localized siblings, files under locales/, and plugin.toml itself.
+    README.md and LICENSE are stored in the archive but are not part of
+    the digest.
     """
     files: set[str] = {"plugin.toml"}
 
@@ -54,12 +55,14 @@ def discover_digest_files(root: Path, manifest: dict) -> list[str]:
         fail("plugin.toml must declare a `wasm` file")
     files.add(Path(wasm).as_posix())
 
-    description = manifest.get("description-file")
-    if description:
-        base = root / description
+    def add_markdown_set(key: str) -> None:
+        value = manifest.get(key)
+        if not value:
+            return
+        base = root / value
         if not base.is_file():
-            fail(f"missing description file: {description}")
-        files.add(Path(description).as_posix())
+            fail(f"missing {key} file: {value}")
+        files.add(Path(value).as_posix())
         stem, suffix = base.stem, base.suffix
         pattern = re.compile(
             rf"^{re.escape(stem)}\.[A-Za-z]{{2,3}}(?:-[A-Za-z0-9]+)*{re.escape(suffix)}$"
@@ -67,6 +70,9 @@ def discover_digest_files(root: Path, manifest: dict) -> list[str]:
         for candidate in base.parent.iterdir():
             if candidate.is_file() and candidate != base and pattern.match(candidate.name):
                 files.add(candidate.relative_to(root).as_posix())
+
+    add_markdown_set("description-file")
+    add_markdown_set("change-notes-file")
 
     locales = root / "locales"
     if locales.is_dir():

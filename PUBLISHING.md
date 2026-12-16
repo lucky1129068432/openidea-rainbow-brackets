@@ -91,6 +91,16 @@ dist/lucky.rainbow-brackets-<version>.oiplugin
 
 注意：归档里 `SIGNATURE.json` 的 ZIP 时间戳会让每次重新打包出的 `.oiplugin` 文件拥有不同的 `sha256`，即使内容完全一致。发布时请使用本次运行 `scripts/package.py` 输出的 `sha256`，并把同一个 `.oiplugin` 文件上传到 Release；`verify.py` 校验的是包内容 digest 和签名，不受 ZIP 时间戳影响。如果以后在插件清单里新增了图标等随包资源，需要同步更新 `scripts/package.py` 的 `discover_digest_files()`。
 
+## 新版功能展示（What's New）
+
+插件详情页的 **What's New** 内容来自清单字段 `change-notes` / `change-notes-file`。本仓库使用：
+
+- `plugin.toml` 中 `change-notes-file = "CHANGELOG.md"`；
+- `CHANGELOG.md`：英文版更新说明；
+- `CHANGELOG.zh-CN.md`：中文版更新说明（清单引用的 Markdown 文件支持 `.<locale>.md` 本地化版本，中文界面显示中文版）。
+
+每次发布新版本时，在 `CHANGELOG.md` 和 `CHANGELOG.zh-CN.md` 的标题下方（最新版本放最上面）新增一个小节，标题必须是 `## <version>`（例如 `## 0.1.1`），下面用 Markdown 写清新功能。`scripts/package.py` 会把这两个文件打进 `.oiplugin` 包并纳入 digest，市场索引会读取为插件详情里的 **What's New**；发布工作流还会检查当前版本小节是否存在，并把英文小节写入 GitHub Release 说明。注意标题必须与 `plugin.toml` 的 `version` 完全一致。
+
 ## GitHub Actions 一键发布（推荐）
 
 仓库已配置 `.github/workflows/publish.yml`。以后在任何电脑（甚至手机）登录 GitHub，打开仓库的 **Actions → Publish to OpenIDEA Marketplace → Run workflow** 即可：
@@ -104,11 +114,11 @@ dist/lucky.rainbow-brackets-<version>.oiplugin
 - `OPENIDEA_KEY_B64`：签名私钥 `lucky.key` 文件里的 base64 内容；
 - `REGISTRY_TOKEN`：能更新 fork `lucky1129068432/openidea-plugins` 并向 `l0ng-ai/openidea-plugins` 提交 PR 的 GitHub Token（classic PAT 需要 `repo` scope）。
 
-本仓库已经配置好这两个 Secret；如果以后更换密钥/Token，到仓库设置里更新即可。工作流会执行：单元测试 + 构建 wasm → `scripts/package.py` 签名 → `scripts/verify.py` 验签 → 创建/更新 GitHub Release 并上传 `.oiplugin` → `scripts/update_registry.py` 把 fork 分支 `registry/lucky.rainbow-brackets-v<version>` 重置到 upstream `main`，追加新版本条目并创建或更新向 `l0ng-ai/openidea-plugins` 提交的 PR。
+本仓库已经配置好这两个 Secret；如果以后更换密钥/Token，到仓库设置里更新即可。工作流会执行：单元测试 + 构建 wasm → 检查 `CHANGELOG*.md` 是否有当前版本小节 → `scripts/package.py` 签名 → `scripts/verify.py` 验签 → 创建/更新 GitHub Release 并上传 `.oiplugin`（Release 说明使用 `CHANGELOG.md` 当前版本小节）→ `scripts/update_registry.py` 把 fork 分支 `registry/lucky.rainbow-brackets-v<version>` 重置到 upstream `main`，追加新版本条目并创建或更新向 `l0ng-ai/openidea-plugins` 提交的 PR。
 
 ## 手动发布新版本（本地命令）
 
-1. 修改 `plugin.toml` 的 `version`（建议同时同步 `Cargo.toml` 的 `version`），更新文档和 `LICENSE`（如果新增第三方组件）。
+1. 修改 `plugin.toml` 的 `version`（建议同时同步 `Cargo.toml` 的 `version`），在 `CHANGELOG.md` 和 `CHANGELOG.zh-CN.md` 顶部写好 `## <version>` 新功能说明，更新文档和 `LICENSE`（如果新增第三方组件）。
 2. 运行 `scripts/build.ps1`（或 `build.sh`），再运行 `scripts/package.py` 和 `scripts/verify.py`。
 3. 创建 GitHub Release 并上传安装包：
    - 网页方式：在项目仓库创建 tag `v<version>` 和 Release，把 `dist/lucky.rainbow-brackets-<version>.oiplugin` 作为附件上传。

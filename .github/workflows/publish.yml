@@ -73,6 +73,43 @@ jobs:
           print(f"tag=v{version}")
           PY
 
+      - name: Check changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+
+          def section(path):
+              text = Path(path).read_text(encoding="utf-8")
+              heading = re.compile(
+                  rf"^##[ \t]+\[?v?{re.escape(version)}\]?(?:[ \t]+[-—–].*)?$",
+                  re.M,
+              )
+              match = heading.search(text)
+              if not match:
+                  raise SystemExit(
+                      f"{path}: missing '## {version}' section; "
+                      "add the release notes for this version"
+                  )
+              rest = text[match.end():]
+              next_heading = re.search(r"^##[ \t]+", rest, re.M)
+              body = (rest[:next_heading.start()] if next_heading else rest).strip()
+              if not body:
+                  raise SystemExit(f"{path}: section for {version} is empty")
+              return body
+
+          notes = section("CHANGELOG.md")
+          if Path("CHANGELOG.zh-CN.md").is_file():
+              section("CHANGELOG.zh-CN.md")
+          Path("release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          PY
+
       - name: Package, sign, and verify
         id: package
         env:
@@ -119,8 +156,9 @@ jobs:
               exit 1
             fi
             gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
           else
-            gh release create "$TAG" "$ASSET" --title "Rainbow Brackets v$VERSION" --notes "OpenIDEA Rainbow Brackets v$VERSION"
+            gh release create "$TAG" "$ASSET" --title "Rainbow Brackets v$VERSION" --notes-file release-notes.md
           fi
 
       - name: Update registry and open PR

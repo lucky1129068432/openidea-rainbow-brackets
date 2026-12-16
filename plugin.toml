@@ -3,6 +3,7 @@ name = "Rainbow Brackets"
 version = "0.1.0"
 description = "Colors matching brackets in OpenIDEA editors with 12 theme-aware colors."
 description-file = "OVERVIEW.md"
+change-notes-file = "CHANGELOG.md"
 categories = ["tools"]
 engines.openidea = "^1.20"
 wasm = "dist/plugin.wasm"
