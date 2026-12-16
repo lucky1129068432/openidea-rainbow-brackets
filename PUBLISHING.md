@@ -89,7 +89,7 @@ dist/lucky.rainbow-brackets-<version>.oiplugin
 
 输出中会打印 `digest`、`sha256`、文件大小和公钥。`scripts/verify.py` 会解包归档，重新计算 digest、用登记公钥验签，并检查 `LICENSE` 中包含 MIT、Apache-2.0 和 OpenIDEA 归属声明。
 
-注意：归档里 `SIGNATURE.json` 的 ZIP 时间戳会让每次重新打包出的 `.oiplugin` 文件拥有不同的 `sha256`，即使内容完全一致。发布时请使用本次运行 `scripts/package.py` 输出的 `sha256`，并把同一个 `.oiplugin` 文件上传到 Release；`verify.py` 校验的是包内容 digest 和签名，不受 ZIP 时间戳影响。如果以后在插件清单里新增了图标等随包资源，需要同步更新 `scripts/package.py` 的 `discover_digest_files()`。
+注意：归档里 `SIGNATURE.json` 的 ZIP 时间戳会让每次重新打包出的 `.oiplugin` 文件拥有不同的 `sha256`，即使内容完全一致。发布时请使用本次运行 `scripts/package.py` 输出的 `sha256`，并把同一个 `.oiplugin` 文件上传到 Release；`verify.py` 校验的是包内容 digest 和签名，不受 ZIP 时间戳影响。如果以后在插件清单里新增了图标、设置 schema 等随包资源，需要同步更新 `scripts/package.py` 的 `discover_digest_files()`。
 
 ## 新版功能展示（What's New）
 

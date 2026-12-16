@@ -1,36 +1,35 @@
 //! Rainbow Brackets for OpenIDEA.
 //!
 //! The plugin implements the `syntax-decorations` provider: the IDE hands it a
-//! bounded syntax snapshot of the visible editor ranges ([`SyntaxDecorationRequest`])
-//! and the plugin answers with foreground marks from its own 12-colour palette
-//! (with separate dark and light theme colours).
+//! bounded syntax snapshot of the visible editor ranges and the plugin answers
+//! with foreground marks.
 //!
-//! Pairing works on the syntax tree:
-//! * every bracket token (`(`, `)`, `[`, `]`, `{`, `}`), generic angle token
-//!   (`<`, `>`), and tag-delimiter token (`<`, `>`, `</`, `/>`) is grouped with
-//!   the other delimiter tokens that share its parent syntax node;
-//! * inside a group, a stack matches openers and closers and gives a matched pair
-//!   one colour;
-//! * tokens that could not be paired within one parent are paired in document
-//!   order as a fallback (some grammars place an opening and a closing token under
-//!   different parent nodes).
+//! Users can choose a colour palette, a colouring mode, and individual rules
+//! through the plugin's `settings.schema.json` page:
+//! * four 12-colour palettes (`classic`, `pastel`, `vivid`, `solarized`), each
+//!   with separate dark and light theme colours;
+//! * `line` mode spreads colours by absolute line and ordinal in the line, while
+//!   `depth` mode colours by the nesting depth in the syntax tree;
+//! * brackets, generic angle brackets and HTML/JSX tag pairs can be switched on
+//!   or off independently.
 //!
-//! Colours cycle through a 12-colour palette. Pairs are ordered by the line of
-//! their first delimiter; within one line each new pair advances by one colour,
-//! and each line starts seven colours after the previous one. This keeps
-//! neighbouring pairs on a line different and spreads colours across lines
-//! without depending on the document offset of the visible viewport.
+//! Bracket pairing works on the syntax tree: delimiter tokens that share a
+//! parent node are matched with a stack, with a document-order fallback for
+//! tokens whose partner has a different parent. When HTML/JSX tag pairing is
+//! enabled, an opening and closing tag container under the same parent belong
+//! to one colour unit, and their complete tag ranges are coloured together.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
+use openidea_plugin::host;
 use openidea_plugin::syntax_decorations::{
     SyntaxDecorationRequest, SyntaxDecorations, SyntaxMark, SyntaxNode,
 };
 use openidea_plugin::{Error, Invocation, Plugin, Position, Range};
 
-/// Dark-theme and light-theme colour for each palette entry.
-pub const PALETTE: [(&str, &str); 12] = [
+/// Dark-theme and light-theme colour for each Classic palette entry.
+pub const CLASSIC_PALETTE: [(&str, &str); 12] = [
     ("#ffd166", "#b26a00"), // amber
     ("#c792ea", "#6a1b9a"), // violet
     ("#82aaff", "#1565c0"), // blue
@@ -45,14 +44,179 @@ pub const PALETTE: [(&str, &str); 12] = [
     ("#ff69b4", "#ad1457"), // magenta
 ];
 
-/// Number of colours in [`PALETTE`].
-pub const PALETTE_SIZE: usize = PALETTE.len();
+/// Dark-theme and light-theme colour for each Pastel palette entry.
+pub const PASTEL_PALETTE: [(&str, &str); 12] = [
+    ("#ffb3ba", "#c2185b"), // pink
+    ("#ffd6a5", "#a15c00"), // peach
+    ("#fdffb6", "#6b6b00"), // lemon
+    ("#caffbf", "#1b7a3d"), // mint
+    ("#9bf6ff", "#00767d"), // aqua
+    ("#a0c4ff", "#0d5ba8"), // sky
+    ("#bdb2ff", "#5a35a8"), // periwinkle
+    ("#ffc6ff", "#9c1a86"), // lilac
+    ("#f1c0e8", "#8e2a5c"), // rose
+    ("#ffdfba", "#8a4b00"), // apricot
+    ("#e2f0cb", "#4f6b00"), // lime
+    ("#b5ead7", "#2f7d64"), // powder
+];
 
-/// Colour advance between consecutive lines (coprime with [`PALETTE_SIZE`]).
+/// Dark-theme and light-theme colour for each Vivid palette entry.
+pub const VIVID_PALETTE: [(&str, &str); 12] = [
+    ("#ff3366", "#c2185b"), // hot pink
+    ("#ffd000", "#b26a00"), // gold
+    ("#33ff99", "#0b7a3e"), // spring green
+    ("#00d4ff", "#006a8f"), // electric cyan
+    ("#b566ff", "#5b21b6"), // purple
+    ("#ff8a00", "#d84315"), // orange
+    ("#ff4dff", "#ad1457"), // magenta
+    ("#7dff3a", "#33691e"), // lime
+    ("#00f0ff", "#00838f"), // cyan
+    ("#ff5555", "#c62828"), // red
+    ("#4d7cff", "#1d4ed8"), // blue
+    ("#f4ff4d", "#827717"), // acid yellow
+];
+
+/// Dark-theme and light-theme colour for each Solarized palette entry.
+pub const SOLARIZED_PALETTE: [(&str, &str); 12] = [
+    ("#b58900", "#9c6f00"), // yellow
+    ("#cb4b16", "#a63d0f"), // orange
+    ("#dc322f", "#b3261e"), // red
+    ("#d33682", "#a8226a"), // magenta
+    ("#6c71c4", "#4a4aa8"), // violet
+    ("#268bd2", "#1a65a8"), // blue
+    ("#2aa198", "#1c7c74"), // cyan
+    ("#859900", "#5a6b00"), // green
+    ("#e6c35c", "#8a6d00"), // light yellow
+    ("#ff8a65", "#b35900"), // salmon
+    ("#8ab4f8", "#3b5bdb"), // light blue
+    ("#c792ea", "#7b3fa8"), // lilac
+];
+
+/// Backwards-compatible alias for the default Classic palette.
+pub const PALETTE: [(&str, &str); 12] = CLASSIC_PALETTE;
+
+/// Number of colours in every palette.
+pub const PALETTE_SIZE: usize = 12;
+
+/// Colour advance between consecutive lines in `line` mode (coprime with 12).
 pub const LINE_STRIDE: usize = 7;
 
-/// The host keeps at most this many marks per request (`MAX_SYNTAX_MARKS`).
+/// The host keeps at most this many marks per request.
 pub const MAX_MARKS: usize = 10_000;
+
+/// Selectable palettes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaletteId {
+    #[default]
+    Classic,
+    Pastel,
+    Vivid,
+    Solarized,
+}
+
+impl PaletteId {
+    pub fn from_key(value: &str) -> Self {
+        match value {
+            "pastel" => Self::Pastel,
+            "vivid" => Self::Vivid,
+            "solarized" => Self::Solarized,
+            _ => Self::Classic,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Pastel => "pastel",
+            Self::Vivid => "vivid",
+            Self::Solarized => "solarized",
+        }
+    }
+
+    pub fn colors(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Classic => &CLASSIC_PALETTE,
+            Self::Pastel => &PASTEL_PALETTE,
+            Self::Vivid => &VIVID_PALETTE,
+            Self::Solarized => &SOLARIZED_PALETTE,
+        }
+    }
+}
+
+/// Selectable colouring algorithms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Algorithm {
+    #[default]
+    Line,
+    Depth,
+}
+
+impl Algorithm {
+    pub fn from_key(value: &str) -> Self {
+        match value {
+            "depth" => Self::Depth,
+            _ => Self::Line,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Line => "line",
+            Self::Depth => "depth",
+        }
+    }
+}
+
+/// Effective plugin settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub enabled: bool,
+    pub palette: PaletteId,
+    pub algorithm: Algorithm,
+    pub match_only: bool,
+    pub angle_brackets: bool,
+    pub tag_pairs: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            palette: PaletteId::Classic,
+            algorithm: Algorithm::Line,
+            match_only: false,
+            angle_brackets: true,
+            tag_pairs: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Reads the plugin's declared settings from the host, falling back to the
+    /// defaults for absent or unknown values.
+    pub fn from_host() -> Self {
+        let mut settings = Self::default();
+        if let Some(value) = host::setting_bool("enabled") {
+            settings.enabled = value;
+        }
+        if let Some(value) = host::setting_string("palette") {
+            settings.palette = PaletteId::from_key(&value);
+        }
+        if let Some(value) = host::setting_string("algorithm") {
+            settings.algorithm = Algorithm::from_key(&value);
+        }
+        if let Some(value) = host::setting_bool("matchOnly") {
+            settings.match_only = value;
+        }
+        if let Some(value) = host::setting_bool("angleBrackets") {
+            settings.angle_brackets = value;
+        }
+        if let Some(value) = host::setting_bool("tagPairs") {
+            settings.tag_pairs = value;
+        }
+        settings
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BracketKind {
@@ -89,6 +253,14 @@ fn is_jsx_tag_container(parent: &str) -> bool {
         parent,
         "JSXOpenTag" | "JSXCloseTag" | "JSXSelfClosingTag" | "JSXFragmentTag"
     )
+}
+
+fn is_tag_container(name: &str) -> bool {
+    is_html_tag_container(name) || is_jsx_tag_container(name)
+}
+
+fn is_self_closing_tag(name: &str) -> bool {
+    matches!(name, "SelfClosingTag" | "JSXSelfClosingTag")
 }
 
 /// Returns the delimiter kind and whether the token opens a pair. `parent` is
@@ -136,8 +308,7 @@ fn classify_node(nodes: &[SyntaxNode], index: usize) -> Option<(BracketKind, boo
     classify(&node.name, parent)
 }
 
-/// The plugin. It has no commands; its only contribution is the
-/// `syntax-decorations` provider registered below.
+/// The plugin. Its only contribution is the `syntax-decorations` provider.
 #[derive(Default)]
 pub struct RainbowBrackets;
 
@@ -154,14 +325,31 @@ impl Plugin for RainbowBrackets {
 
 impl SyntaxDecorations for RainbowBrackets {
     fn syntax_decorations(&mut self, request: &SyntaxDecorationRequest) -> Vec<SyntaxMark> {
-        rainbow_marks(request)
+        rainbow_marks_with(request, &Settings::from_host())
     }
 }
 
 openidea_plugin::register_plugin!(RainbowBrackets, syntax_decorations);
 
-/// Builds the marks for one request. Exposed for tests and reuse.
+/// Builds the marks for one request with the default settings. Exposed for
+/// tests and reuse.
 pub fn rainbow_marks(request: &SyntaxDecorationRequest) -> Vec<SyntaxMark> {
+    rainbow_marks_with(request, &Settings::default())
+}
+
+#[derive(Clone, Debug)]
+struct ColorUnit {
+    tokens: Vec<usize>,
+    spans: Vec<usize>,
+    start_index: usize,
+    depth: usize,
+}
+
+/// Builds the marks for one request and explicit settings.
+pub fn rainbow_marks_with(request: &SyntaxDecorationRequest, settings: &Settings) -> Vec<SyntaxMark> {
+    if !settings.enabled {
+        return Vec::new();
+    }
     let nodes = &request.nodes;
     let count = nodes.len();
     if count == 0 || request.ranges.is_empty() {
@@ -169,12 +357,187 @@ pub fn rainbow_marks(request: &SyntaxDecorationRequest) -> Vec<SyntaxMark> {
     }
 
     let brackets: Vec<usize> = (0..count)
-        .filter(|&index| classify_node(nodes, index).is_some())
+        .filter(|&index| {
+            classify_node(nodes, index).is_some_and(|(kind, _)| {
+                kind != BracketKind::Angle || settings.angle_brackets
+            })
+        })
         .collect();
     if brackets.is_empty() {
         return Vec::new();
     }
 
+    let (mates, paired) = pair_brackets(nodes, &brackets);
+
+    let mut tag_tokens_by_container: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for &index in &brackets {
+        if matches!(classify_node(nodes, index), Some((BracketKind::Tag, _))) {
+            if let Some(parent) = nodes[index].parent.filter(|&p| (p as usize) < count) {
+                tag_tokens_by_container.entry(parent).or_default().push(index);
+            }
+        }
+    }
+
+    // Full tag ranges that should share their parent's tag-pair colour.
+    let mut span_units: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
+    if settings.tag_pairs {
+        let mut containers_by_parent: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for (index, node) in nodes.iter().enumerate() {
+            if is_tag_container(&node.name) {
+                if let Some(parent) = node.parent.filter(|&p| (p as usize) < count) {
+                    containers_by_parent.entry(parent).or_default().push(index);
+                }
+            }
+        }
+        for (_parent, mut containers) in containers_by_parent {
+            containers.sort_by(|&a, &b| cmp_range(&nodes[a].range, &nodes[b].range));
+            let mut non_self = Vec::new();
+            for container in containers {
+                let tokens = tag_tokens_by_container
+                    .get(&(container as u32))
+                    .cloned()
+                    .unwrap_or_default();
+                if tokens.is_empty() {
+                    continue;
+                }
+                if is_self_closing_tag(&nodes[container].name) {
+                    span_units.push((tokens, vec![container]));
+                } else {
+                    non_self.push(container);
+                }
+            }
+            for pair in non_self.chunks(2) {
+                if pair.len() == 2 {
+                    let mut tokens = Vec::new();
+                    tokens.extend(
+                        tag_tokens_by_container
+                            .get(&(pair[0] as u32))
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                    tokens.extend(
+                        tag_tokens_by_container
+                            .get(&(pair[1] as u32))
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                    span_units.push((tokens, vec![pair[0], pair[1]]));
+                }
+            }
+        }
+    }
+
+    let mut assigned = vec![false; count];
+    let mut units: Vec<ColorUnit> = Vec::new();
+    span_units.sort_by(|a, b| cmp_range(&nodes[a.1[0]].range, &nodes[b.1[0]].range));
+    for (mut tokens, mut spans) in span_units {
+        tokens.sort_by(|&a, &b| cmp_range(&nodes[a].range, &nodes[b].range));
+        tokens.dedup();
+        spans.sort_by(|&a, &b| cmp_range(&nodes[a].range, &nodes[b].range));
+        spans.dedup();
+        for &token in &tokens {
+            assigned[token] = true;
+        }
+        let start_index = spans[0];
+        let depth = node_depth(nodes, start_index);
+        units.push(ColorUnit {
+            tokens,
+            spans,
+            start_index,
+            depth,
+        });
+    }
+
+    let mut ordered = brackets.clone();
+    ordered.sort_by(|&a, &b| cmp_range(&nodes[a].range, &nodes[b].range));
+    for index in ordered {
+        if assigned[index] {
+            continue;
+        }
+        assigned[index] = true;
+        let mut tokens = vec![index];
+        if let Some(mate) = mates[index] {
+            if !assigned[mate] {
+                assigned[mate] = true;
+                tokens.push(mate);
+            }
+        }
+        tokens.sort_by(|&a, &b| cmp_range(&nodes[a].range, &nodes[b].range));
+        let start_index = tokens[0];
+        let depth = node_depth(nodes, start_index);
+        units.push(ColorUnit {
+            tokens,
+            spans: Vec::new(),
+            start_index,
+            depth,
+        });
+    }
+
+    units.retain(|unit| {
+        !settings.match_only || !unit.spans.is_empty() || (unit.tokens.len() >= 2 && paired[unit.tokens[1]])
+    });
+
+    units.sort_by(|a, b| cmp_range(&nodes[a.start_index].range, &nodes[b.start_index].range));
+
+    let palette = settings.palette.colors();
+    let mut colour_indices = vec![0usize; units.len()];
+    match settings.algorithm {
+        Algorithm::Line => {
+            let mut line_ordinals: BTreeMap<u32, usize> = BTreeMap::new();
+            for (unit_index, unit) in units.iter().enumerate() {
+                let line = nodes[unit.start_index].range.start.line;
+                let ordinal = line_ordinals.entry(line).or_insert(0);
+                colour_indices[unit_index] = ((line as usize).wrapping_mul(LINE_STRIDE))
+                    .wrapping_add(*ordinal)
+                    % palette.len();
+                *ordinal += 1;
+            }
+        }
+        Algorithm::Depth => {
+            for (unit_index, unit) in units.iter().enumerate() {
+                colour_indices[unit_index] = unit.depth % palette.len();
+            }
+        }
+    }
+
+    let mut seen: HashSet<(u32, u32, u32, u32)> = HashSet::new();
+    let mut marks: Vec<SyntaxMark> = Vec::new();
+    'units: for (unit_index, unit) in units.iter().enumerate() {
+        let (dark, light) = palette[colour_indices[unit_index]];
+        let indexes: &[usize] = if unit.spans.is_empty() {
+            &unit.tokens
+        } else {
+            &unit.spans
+        };
+        for &node_index in indexes {
+            if marks.len() >= MAX_MARKS {
+                break 'units;
+            }
+            let range = &nodes[node_index].range;
+            if !request
+                .ranges
+                .iter()
+                .any(|window| ranges_overlap(range, window))
+            {
+                continue;
+            }
+            let key = (
+                range.start.line,
+                range.start.character,
+                range.end.line,
+                range.end.character,
+            );
+            if !seen.insert(key) {
+                continue;
+            }
+            marks.push(SyntaxMark::colored(range.clone(), dark, light));
+        }
+    }
+    marks
+}
+
+fn pair_brackets(nodes: &[SyntaxNode], brackets: &[usize]) -> (Vec<Option<usize>>, Vec<bool>) {
+    let count = nodes.len();
     let mut mates: Vec<Option<usize>> = vec![None; count];
     let mut paired = vec![false; count];
 
@@ -182,7 +545,7 @@ pub fn rainbow_marks(request: &SyntaxDecorationRequest) -> Vec<SyntaxMark> {
     // `parenthesized_expression` or `arguments` node.
     let mut groups: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     let mut remaining: Vec<usize> = Vec::new();
-    for &index in &brackets {
+    for &index in brackets {
         match nodes[index].parent {
             Some(parent) if (parent as usize) < count => {
                 groups.entry(parent).or_default().push(index);
@@ -233,60 +596,21 @@ pub fn rainbow_marks(request: &SyntaxDecorationRequest) -> Vec<SyntaxMark> {
             paired[opener] = true;
         }
     }
+    (mates, paired)
+}
 
-    let mut ordered = brackets;
-    ordered.sort_by(|&a, &b| cmp_range(&nodes[a].range, &nodes[b].range));
-
-    // Give each pair (or lone unmatched delimiter) one colour. Units are
-    // ordered by their first delimiter; each line advances by one colour per
-    // unit and starts `LINE_STRIDE` colours after the previous line, so
-    // neighbouring pairs differ and the palette is spread across the file.
-    let mut colours: Vec<Option<usize>> = vec![None; count];
-    let mut line_ordinals: BTreeMap<u32, usize> = BTreeMap::new();
-    for &index in &ordered {
-        if colours[index].is_some() {
-            continue;
-        }
-        let line = nodes[index].range.start.line;
-        let ordinal = line_ordinals.entry(line).or_insert(0);
-        let colour = ((line as usize).wrapping_mul(LINE_STRIDE))
-            .wrapping_add(*ordinal)
-            % PALETTE_SIZE;
-        *ordinal += 1;
-        colours[index] = Some(colour);
-        if let Some(mate) = mates[index] {
-            colours[mate] = Some(colour);
-        }
-    }
-
-    let mut seen: HashSet<(u32, u32, u32, u32)> = HashSet::new();
-    let mut marks: Vec<SyntaxMark> = Vec::new();
-    for index in ordered {
-        if marks.len() >= MAX_MARKS {
+fn node_depth(nodes: &[SyntaxNode], index: usize) -> usize {
+    let mut depth = 0usize;
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut current = Some(index);
+    while let Some(node_index) = current {
+        if node_index >= nodes.len() || !seen.insert(node_index) {
             break;
         }
-        let range = &nodes[index].range;
-        if !request
-            .ranges
-            .iter()
-            .any(|window| ranges_overlap(range, window))
-        {
-            continue;
-        }
-        let key = (
-            range.start.line,
-            range.start.character,
-            range.end.line,
-            range.end.character,
-        );
-        if !seen.insert(key) {
-            continue;
-        }
-        let colour = colours[index].unwrap_or(0);
-        let (dark, light) = PALETTE[colour % PALETTE_SIZE];
-        marks.push(SyntaxMark::colored(range.clone(), dark, light));
+        depth += 1;
+        current = nodes[node_index].parent.map(|parent| parent as usize);
     }
-    marks
+    depth
 }
 
 fn cmp_position(a: &Position, b: &Position) -> Ordering {
@@ -350,18 +674,18 @@ mod tests {
         // The dark-theme colour doubles as the colour key in these assertions.
         marks
             .iter()
-            .find(|mark| mark.range.start.line == line && mark.range.start.character == start)
+            .find(|mark| {
+                let s = &mark.range.start;
+                let e = &mark.range.end;
+                (line > s.line || (line == s.line && start >= s.character))
+                    && (line < e.line || (line == e.line && start < e.character))
+            })
             .and_then(|mark| mark.foreground.as_ref())
             .map(|foreground| foreground.dark.as_str())
     }
 
     #[test]
     fn nested_pairs_get_adjacent_colours() {
-        // 0: program (root)
-        // 1: outer parenthesized_expression ( line 0, cols 0..7 )
-        // 2,6: outer "(" ")" -> parent 1
-        // 3: inner parenthesized_expression ( cols 1..6 ) -> parent 1
-        // 4,5: inner "(" ")" -> parent 3
         let nodes = vec![
             SyntaxNode { name: "program".into(), range: range(0, 0, 7), parent: None },
             SyntaxNode { name: "parenthesized_expression".into(), range: range(0, 0, 7), parent: Some(0) },
@@ -382,7 +706,6 @@ mod tests {
 
     #[test]
     fn sibling_pairs_get_different_colours_without_confusing_the_stack() {
-        // One syntax node with two flat "()" pairs as direct children.
         let nodes = vec![
             SyntaxNode { name: "tuple".into(), range: range(0, 0, 4), parent: None },
             node("(", 0, 0, Some(0)),
@@ -418,7 +741,6 @@ mod tests {
 
     #[test]
     fn pair_split_across_parents_falls_back_to_document_order() {
-        // "(" lives under node 1, ")" under sibling node 2.
         let nodes = vec![
             SyntaxNode { name: "program".into(), range: range(0, 0, 6), parent: None },
             SyntaxNode { name: "open_part".into(), range: range(0, 0, 3), parent: Some(0) },
@@ -449,7 +771,7 @@ mod tests {
             SyntaxNode { name: "program".into(), range: range(0, 0, 9), parent: None },
             SyntaxNode { name: "string".into(), range: range(0, 0, 5), parent: Some(0) },
             node("[", 0, 5, Some(0)),
-            node("[", 0, 5, Some(0)), // duplicate range
+            node("[", 0, 5, Some(0)),
             node("]", 0, 6, Some(0)),
         ];
         let marks = rainbow_marks(&request(nodes, vec![range(0, 0, 9)]));
@@ -473,11 +795,19 @@ mod tests {
 
     #[test]
     fn palette_offers_twelve_distinct_colours_per_theme() {
-        assert!(PALETTE_SIZE > 5);
-        let dark: HashSet<&str> = PALETTE.iter().map(|&(dark, _)| dark).collect();
-        let light: HashSet<&str> = PALETTE.iter().map(|&(_, light)| light).collect();
-        assert_eq!(dark.len(), PALETTE_SIZE);
-        assert_eq!(light.len(), PALETTE_SIZE);
+        for palette in [
+            PaletteId::Classic,
+            PaletteId::Pastel,
+            PaletteId::Vivid,
+            PaletteId::Solarized,
+        ] {
+            let colors = palette.colors();
+            assert_eq!(colors.len(), PALETTE_SIZE);
+            let dark: HashSet<&str> = colors.iter().map(|&(dark, _)| dark).collect();
+            let light: HashSet<&str> = colors.iter().map(|&(_, light)| light).collect();
+            assert_eq!(dark.len(), PALETTE_SIZE, "{} dark colours", palette.key());
+            assert_eq!(light.len(), PALETTE_SIZE, "{} light colours", palette.key());
+        }
     }
 
     #[test]
@@ -518,7 +848,6 @@ mod tests {
 
     #[test]
     fn marks_are_capped_at_the_host_limit() {
-        // 5001 sibling pairs = 10002 bracket tokens > MAX_MARKS.
         let pairs = MAX_MARKS / 2 + 1;
         let width = (pairs * 2) as u32;
         let mut nodes = vec![SyntaxNode {
@@ -537,7 +866,6 @@ mod tests {
 
     #[test]
     fn python_snapshot_brackets_are_marked() {
-        // Script(FunctionDefinition(ParamList("(", ")" ), Body(ReturnStatement(ArrayExpression("[", "]")))))
         let nodes = vec![
             span("Script", 0, 0, 15, None),
             span("FunctionDefinition", 0, 0, 15, Some(0)),
@@ -562,7 +890,6 @@ mod tests {
 
     #[test]
     fn css_snapshot_brackets_are_marked() {
-        // StyleSheet(RuleSet(Block("{", Declaration(CallExpression(ArgList("(", ")"))), "}")))
         let nodes = vec![
             span("StyleSheet", 0, 0, 23, None),
             span("RuleSet", 0, 0, 23, Some(0)),
@@ -608,9 +935,6 @@ mod tests {
 
     #[test]
     fn typescript_generics_and_plain_brackets_are_marked() {
-        // Script(TypeAliasDeclaration(TypeParamList("<", ">")), ParameterizedType(TypeArgList("<", ">")),
-        //        FunctionDeclaration(TypeParamList("<", ">"), ParamList("(", ")"), Block("{", "}")),
-        //        VariableDeclaration(BinaryExpression(CompareOp, CompareOp)))
         let nodes = vec![
             span("Script", 0, 0, 83, None),
             span("TypeAliasDeclaration", 0, 0, 21, Some(0)),
@@ -651,11 +975,7 @@ mod tests {
     }
 
     #[test]
-    fn html_tag_delimiters_pair_within_each_tag() {
-        // Document(Element(OpenTag(StartTag, EndTag),
-        //                  Element(OpenTag(StartTag,EndTag), CloseTag(StartCloseTag,EndTag)),
-        //                  Element(SelfClosingTag(StartTag,EndTag)),
-        //                  CloseTag(StartCloseTag,EndTag)))
+    fn html_tag_pairs_share_colour_and_cover_the_whole_tag() {
         let nodes = vec![
             span("Document", 0, 0, 37, None),
             span("Element", 0, 0, 37, Some(0)),
@@ -677,11 +997,13 @@ mod tests {
             span("EndTag", 0, 36, 37, Some(15)),
         ];
         let marks = rainbow_marks(&request(nodes, vec![range(0, 0, 37)]));
-        assert_eq!(marks.len(), 10);
-        for (open, close) in [(0, 11), (12, 17), (19, 25), (26, 29), (31, 36)] {
-            assert_eq!(token(&marks, 0, open), token(&marks, 0, close));
-        }
+        assert_eq!(marks.len(), 5);
+        assert!(marks.iter().any(|mark| mark.range == range(0, 0, 12)));
+        assert!(marks.iter().any(|mark| mark.range == range(0, 31, 37)));
+        assert_eq!(token(&marks, 0, 0), token(&marks, 0, 36));
+        assert_eq!(token(&marks, 0, 12), token(&marks, 0, 25));
         assert_ne!(token(&marks, 0, 0), token(&marks, 0, 12));
+        assert_eq!(token(&marks, 0, 26), token(&marks, 0, 29));
     }
 
     #[test]
@@ -701,8 +1023,9 @@ mod tests {
             span("EndTag", 0, 11, 12, Some(9)),
         ];
         let marks = rainbow_marks(&request(nodes, vec![range(0, 0, 12)]));
-        assert_eq!(marks.len(), 6);
+        assert_eq!(marks.len(), 3);
         assert_eq!(token(&marks, 0, 3), token(&marks, 0, 6));
+        assert_eq!(token(&marks, 0, 0), token(&marks, 0, 11));
     }
 
     #[test]
@@ -725,9 +1048,132 @@ mod tests {
             span("JSXEndTag", 0, 21, 22, Some(12)),
         ];
         let marks = rainbow_marks(&request(nodes, vec![range(0, 0, 25)]));
-        assert_eq!(marks.len(), 8);
+        assert_eq!(marks.len(), 5);
         assert_eq!(token(&marks, 0, 0), token(&marks, 0, 1));
+        assert_eq!(token(&marks, 0, 0), token(&marks, 0, 21));
         assert_eq!(token(&marks, 0, 2), token(&marks, 0, 14));
-        assert_eq!(token(&marks, 0, 18), token(&marks, 0, 21));
+        assert_eq!(token(&marks, 0, 16), token(&marks, 0, 17));
+    }
+
+    #[test]
+    fn settings_defaults_and_switches_work() {
+        let nodes = vec![
+            span("Program", 0, 0, 8, None),
+            span("TypeArgList", 0, 0, 3, Some(0)),
+            node("<", 0, 0, Some(1)),
+            node(">", 0, 2, Some(1)),
+            node("(", 0, 4, Some(0)),
+            node(")", 0, 5, Some(0)),
+        ];
+        let req = request(nodes, vec![range(0, 0, 8)]);
+
+        assert!(rainbow_marks_with(&req, &Settings { enabled: false, ..Default::default() }).is_empty());
+
+        let angle_off = Settings {
+            angle_brackets: false,
+            ..Default::default()
+        };
+        let marks = rainbow_marks_with(&req, &angle_off);
+        assert_eq!(marks.len(), 2);
+        assert_eq!(token(&marks, 0, 0), None);
+        assert_eq!(token(&marks, 0, 4), token(&marks, 0, 5));
+
+        let nodes2 = vec![
+            span("Program", 0, 0, 4, None),
+            node("(", 0, 0, Some(0)),
+            node("[", 0, 1, Some(0)),
+            node(")", 0, 2, Some(0)),
+        ];
+        let req2 = request(nodes2, vec![range(0, 0, 4)]);
+        let matched_only = Settings {
+            match_only: true,
+            ..Default::default()
+        };
+        let marks2 = rainbow_marks_with(&req2, &matched_only);
+        assert_eq!(marks2.len(), 2);
+        assert_eq!(token(&marks2, 0, 1), None);
+    }
+
+    #[test]
+    fn tag_pairs_can_be_disabled_for_delimiter_only_colours() {
+        let nodes = vec![
+            span("Document", 0, 0, 12, None),
+            span("Element", 0, 0, 12, Some(0)),
+            span("OpenTag", 0, 0, 3, Some(1)),
+            span("StartTag", 0, 0, 1, Some(2)),
+            span("EndTag", 0, 2, 3, Some(2)),
+            span("CloseTag", 0, 4, 12, Some(1)),
+            span("StartCloseTag", 0, 4, 6, Some(5)),
+            span("EndTag", 0, 11, 12, Some(5)),
+        ];
+        let req = request(nodes, vec![range(0, 0, 12)]);
+        let settings = Settings {
+            tag_pairs: false,
+            ..Default::default()
+        };
+        let marks = rainbow_marks_with(&req, &settings);
+        assert_eq!(marks.len(), 4);
+        assert_eq!(token(&marks, 0, 0), token(&marks, 0, 2));
+        assert_eq!(token(&marks, 0, 4), token(&marks, 0, 11));
+        assert_ne!(token(&marks, 0, 0), token(&marks, 0, 4));
+    }
+
+    #[test]
+    fn depth_mode_colours_by_nesting_level_and_siblings_alike() {
+        let nodes = vec![
+            span("Program", 0, 0, 8, None),
+            span("tuple", 0, 0, 8, Some(0)),
+            node("(", 0, 0, Some(1)),
+            node(")", 0, 1, Some(1)),
+            node("(", 0, 2, Some(1)),
+            node(")", 0, 3, Some(1)),
+            span("inner", 0, 4, 8, Some(1)),
+            node("(", 0, 4, Some(6)),
+            node(")", 0, 7, Some(6)),
+        ];
+        let req = request(nodes, vec![range(0, 0, 8)]);
+        let depth = Settings {
+            algorithm: Algorithm::Depth,
+            ..Default::default()
+        };
+        let marks = rainbow_marks_with(&req, &depth);
+        assert_eq!(token(&marks, 0, 0), token(&marks, 0, 1));
+        assert_eq!(token(&marks, 0, 2), token(&marks, 0, 3));
+        assert_ne!(token(&marks, 0, 0), token(&marks, 0, 4));
+
+        let line = rainbow_marks_with(&req, &Settings::default());
+        assert_ne!(token(&line, 0, 0), token(&line, 0, 2));
+    }
+
+    #[test]
+    fn palette_setting_changes_the_marks() {
+        let nodes = vec![
+            span("Program", 0, 0, 2, None),
+            node("(", 0, 0, Some(0)),
+            node(")", 0, 1, Some(0)),
+        ];
+        let req = request(nodes, vec![range(0, 0, 2)]);
+        let classic = rainbow_marks_with(&req, &Settings::default());
+        let pastel = rainbow_marks_with(
+            &req,
+            &Settings {
+                palette: PaletteId::Pastel,
+                ..Default::default()
+            },
+        );
+        assert_eq!(token(&classic, 0, 0), Some(CLASSIC_PALETTE[0].0));
+        assert_eq!(token(&pastel, 0, 0), Some(PASTEL_PALETTE[0].0));
+        assert_ne!(token(&classic, 0, 0), token(&pastel, 0, 0));
+    }
+
+    #[test]
+    fn setting_keys_parse_to_expected_values() {
+        assert_eq!(PaletteId::from_key("pastel"), PaletteId::Pastel);
+        assert_eq!(PaletteId::from_key("vivid"), PaletteId::Vivid);
+        assert_eq!(PaletteId::from_key("solarized"), PaletteId::Solarized);
+        assert_eq!(PaletteId::from_key("unknown"), PaletteId::Classic);
+        assert_eq!(Algorithm::from_key("depth"), Algorithm::Depth);
+        assert_eq!(Algorithm::from_key("line"), Algorithm::Line);
+        assert_eq!(Algorithm::from_key("unknown"), Algorithm::Line);
     }
 }

@@ -1,0 +1,78 @@
+{
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "title": "Enable Rainbow Brackets",
+      "description": "Turn bracket coloring on or off.",
+      "default": true
+    },
+    "palette": {
+      "type": "string",
+      "title": "Color palette",
+      "description": "Choose the 12-color palette used for dark and light themes.",
+      "presentation": "radio",
+      "enum": ["classic", "pastel", "vivid", "solarized"],
+      "enumOptions": [
+        {
+          "value": "classic",
+          "label": "Classic",
+          "description": "Bright, balanced colors for everyday coding."
+        },
+        {
+          "value": "pastel",
+          "label": "Pastel",
+          "description": "Soft, low-contrast colors."
+        },
+        {
+          "value": "vivid",
+          "label": "Vivid",
+          "description": "High-saturation colors for strong contrast."
+        },
+        {
+          "value": "solarized",
+          "label": "Solarized",
+          "description": "Colors inspired by the Solarized theme."
+        }
+      ],
+      "default": "classic"
+    },
+    "algorithm": {
+      "type": "string",
+      "title": "Coloring mode",
+      "description": "Line spreads colors across lines; Nesting depth colors by bracket nesting level.",
+      "presentation": "radio",
+      "enum": ["line", "depth"],
+      "enumOptions": [
+        {
+          "value": "line",
+          "label": "Line",
+          "description": "Spread colors across lines and positions, advancing 7 palette steps each line."
+        },
+        {
+          "value": "depth",
+          "label": "Nesting depth",
+          "description": "Color by the nesting depth of the bracket in the syntax tree."
+        }
+      ],
+      "default": "line"
+    },
+    "tagPairs": {
+      "type": "boolean",
+      "title": "Color whole HTML/JSX tag pairs",
+      "description": "Color the complete opening and closing tags of an HTML/JSX pair with one shared color.",
+      "default": true
+    },
+    "angleBrackets": {
+      "type": "boolean",
+      "title": "Color generic angle brackets",
+      "description": "Color < and > inside generic type containers such as TypeScript, Rust, C++, Go, and Java type arguments.",
+      "default": true
+    },
+    "matchOnly": {
+      "type": "boolean",
+      "title": "Color matched pairs only",
+      "description": "Leave unmatched brackets uncolored.",
+      "default": false
+    }
+  }
+}

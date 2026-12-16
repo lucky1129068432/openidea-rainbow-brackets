@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+
+- Plugin settings page with switches for enabling the plugin, coloring matched pairs only, generic angle brackets, and whole HTML/JSX tag pairs.
+- Four 12-color palettes: Classic, Pastel, Vivid, and Solarized, each with dark and light theme values.
+- Two coloring modes: line-based (spreads colors across lines and positions) and nesting depth.
+- HTML/JSX opening and closing tag pairs (including fragments and self-closing tags) now color the complete tag ranges with one shared color.
+
 ## 0.1.0
 
 Initial release.
