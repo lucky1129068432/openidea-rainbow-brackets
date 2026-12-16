@@ -3,35 +3,35 @@
     "enabled": {
       "type": "boolean",
       "title": "Enable Rainbow Brackets",
-      "description": "Turn bracket coloring on or off.",
+      "description": "Turn the extension on or off. When enabled, matching brackets are colored by the selected palette and mode; when disabled, brackets use the editor's normal theme colors.",
       "default": true
     },
     "palette": {
       "type": "string",
       "title": "Color palette",
-      "description": "Choose the 12-color palette used for dark and light themes.",
+      "description": "Choose the 12-color palette used to separate bracket pairs. Each color has a dark-theme and a light-theme variant, so colors stay readable in both themes.",
       "presentation": "radio",
       "enum": ["classic", "pastel", "vivid", "solarized"],
       "enumOptions": [
         {
           "value": "classic",
           "label": "Classic",
-          "description": "Bright, balanced colors for everyday coding."
+          "description": "Bright, balanced colors for everyday coding in both dark and light themes."
         },
         {
           "value": "pastel",
           "label": "Pastel",
-          "description": "Soft, low-contrast colors."
+          "description": "Soft, low-contrast colors that are easy on the eyes during long sessions."
         },
         {
           "value": "vivid",
           "label": "Vivid",
-          "description": "High-saturation colors for strong contrast."
+          "description": "High-saturation, high-contrast colors that make nested brackets stand out immediately."
         },
         {
           "value": "solarized",
           "label": "Solarized",
-          "description": "Colors inspired by the Solarized theme."
+          "description": "A balanced palette inspired by the Solarized theme, matching its dark and light backgrounds."
         }
       ],
       "default": "classic"
@@ -39,19 +39,19 @@
     "algorithm": {
       "type": "string",
       "title": "Coloring mode",
-      "description": "Line spreads colors across lines; Nesting depth colors by bracket nesting level.",
+      "description": "Controls how colors are assigned across bracket pairs: Line spreads colors across a line so neighbors differ; Nesting depth gives brackets at the same nesting level the same color.",
       "presentation": "radio",
       "enum": ["line", "depth"],
       "enumOptions": [
         {
           "value": "line",
           "label": "Line",
-          "description": "Spread colors across lines and positions, advancing 7 palette steps each line."
+          "description": "Cycle through the palette for brackets on each line (7 palette steps per line). Open and close brackets of one pair share a color, while adjacent brackets on the same line get different colors. This is the recommended default."
         },
         {
           "value": "depth",
           "label": "Nesting depth",
-          "description": "Color by the nesting depth of the bracket in the syntax tree."
+          "description": "Color brackets by their nesting level in the syntax tree: brackets at the same level share a color and each deeper level moves to the next palette color. Useful when you want nesting structure to be immediately visible, though multiple brackets on the same level will share a color."
         }
       ],
       "default": "line"
@@ -59,19 +59,19 @@
     "tagPairs": {
       "type": "boolean",
       "title": "Color whole HTML/JSX tag pairs",
-      "description": "Color the complete opening and closing tags of an HTML/JSX pair with one shared color.",
+      "description": "When enabled, complete HTML/JSX/XML tags (angle brackets, tag name, and attributes) are colored as a unit: each opening/closing pair shares one color and self-closing tags get their own color. When disabled, only the < and > delimiters are colored and tag names/attributes keep the editor's default colors.",
       "default": true
     },
     "angleBrackets": {
       "type": "boolean",
       "title": "Color generic angle brackets",
-      "description": "Color < and > inside generic type containers such as TypeScript, Rust, C++, Go, and Java type arguments.",
+      "description": "When enabled, < and > inside generic type argument lists (for example in TypeScript, Java, Rust, C++, and Go) are treated as brackets and colored. Disable this if generic angle brackets are confused with comparison operators in your code.",
       "default": true
     },
     "matchOnly": {
       "type": "boolean",
       "title": "Color matched pairs only",
-      "description": "Leave unmatched brackets uncolored.",
+      "description": "When enabled, only brackets that have a matching partner are colored; unmatched brackets keep the editor's default color. When disabled, every recognized bracket is colored by its position.",
       "default": false
     }
   }
