@@ -1,10 +1,12 @@
 # Rainbow Brackets for OpenIDEA
 
-按配对给圆括号 `()`、方括号 `[]`、花括号 `{}`、泛型尖括号 `<>` 以及标签分隔符 `<` `>` `</` `/>` 着色的 OpenIDEA 插件，使用 OpenIDEA 的 `syntax-decorations` 扩展点（插件 API 1.20 引入）。插件提供 4 套可切换的 12 色调色板，每种颜色分别提供深色/浅色主题色值，由宿主随主题自动切换；设置页还可以切换着色模式、配对/泛型尖括号/标签整体着色等开关。
+按配对给圆括号 `()`、方括号 `[]`、花括号 `{}`、泛型尖括号 `<>` 以及标签分隔符 `<` `>` `</` `/>` 着色的 OpenIDEA 插件，使用 OpenIDEA 的 `syntax-decorations` 扩展点（插件 API 1.20 引入），并通过 `document-highlights` 在光标旁高亮当前匹配括号对。插件提供 4 套可切换的 12 色调色板，每种颜色分别提供深色/浅色主题色值，由宿主随主题自动切换；设置页还可以切换着色模式、配对/泛型尖括号/标签整体着色等开关，并可通过命令或状态栏入口快速打开。
 
 ## 效果
 
 - **设置页可配置**：通过插件设置页开关全部着色、只给配对括号着色、泛型尖括号、HTML/JSX 标签整体着色，并选择 4 套 12 色配色（经典/柔彩/鲜艳/Solarized）与两种着色模式（按行/嵌套深度）。
+- **光标处匹配括号对高亮**：光标位于 `(`、`)`、`[`、`]`、`{`、`}` 旁边时，插件根据文档文本用栈匹配当前括号，并让编辑器高亮整对括号（使用宿主标准的文本高亮，不改变符号本身的语法颜色）；支持嵌套，未配对或类型不匹配时不显示这种匹配高亮。
+- **快速打开设置**：命令面板中的 `Rainbow Brackets: Open Settings` 命令和右下角状态栏的 Rainbow Brackets 入口都会打开插件设置页。
 - 同一对括号始终同色；相邻的括号对使用不同颜色，按行模式下 12 种颜色在文件的行与行之间分散循环；嵌套深度模式下按括号在语法树中的嵌套层级着色。
 - 只依赖编辑器已有的语法树快照（`path / language / version / ranges / nodes`），不读取文件内容，也不需要额外权限（只需要 `editor.read`）。
 - 覆盖所有能提供括号语法节点的语言（`languages = ["*"]`）：JavaScript/TypeScript/JSX/TSX、Python、CSS/SCSS/LESS/Sass、HTML/XML/Vue、Java、JSON、YAML、Go、Rust、C/C++、PHP、SQL、WebAssembly 等。
@@ -21,6 +23,8 @@
 5. 根据设置过滤：`enabled` 关闭时不着色，`matchOnly` 只保留成功配对的着色单位，`angleBrackets`/`tagPairs` 分别控制泛型尖括号与标签整体着色；
 6. 只给与请求可见范围（`ranges`）相交的节点生成 `SyntaxMark`（自定义 hex 前景色），最多 10 000 个。
 
+当前括号对高亮实现 `language_features::LanguageFeatures::document_highlights`（provider 类型 `document-highlights`）：光标在当前字符或前一个字符命中 `()[]{}` 时，扫描文档文本，用按类型严格匹配的栈找到对应括号，返回两个括号各自的范围（`kind = "text"`，不输出红色的 `"write"` 类型）；关闭插件或括号未配对时不返回高亮。命令 `open-settings` 调用 `host::open_settings(None)`，状态栏入口声明在 `plugin.toml` 中，点击即执行该命令；`settings` 贡献不用修改。
+
 颜色由绝对行号和行内序号决定，不依赖可见视口在文档中的偏移，因此正常纵向滚动时同一行上的括号颜色保持稳定（快照对可见范围的整行内容都会给出节点，快照上限 8 192 个节点）。如果一对括号跨越很远、滚动到只剩闭括号可见而开括号已不在快照中，该闭括号会作为未配对单位按当前行重新取色。
 
 ## 已知限制
@@ -28,7 +32,8 @@
 - 泛型尖括号依赖父节点名识别，未覆盖所有语言：Java 的 `TypeArguments`/`TypeParameters` 没有独立的 `<` `>` 子节点，无法只给尖括号着色；其他语言若语法树不给括号节点也不会着色。
 - 仅支持编辑器提供 Lezer 语法树快照的语言。OpenIDEA 中以 StreamLanguage 解析的语言（如 Kotlin、C#、Shell、Ruby、Swift、Lua、TOML、PowerShell 等）没有节点级语法树，不会着色；Markdown 内嵌代码块中的括号同样不在语法快照内。
 - 仅在编辑器给出的可见范围和语法快照覆盖的括号上生效；没有语法树细节的语言（如纯文本、部分 Markdown）不会着色。
-- 静态着色：不支持“光标位于括号时高亮配对括号”、按语言单独开关、任意自定义 hex 配色等交互能力（`syntax-decorations` provider 回调拿不到窗口/光标信息，也不会在光标移动时重算）；配色从 4 套内置调色板中选择，会随深色/浅色主题切换对应色值。
+- 当前括号对高亮只做 `()[]{}` 的文本栈匹配：不处理泛型尖括号 `< >` 与 HTML/JSX 标签（它们仍由静态语法着色处理），也不读取语法树，因此位于字符串或注释中的括号同样会按文本配对高亮；不匹配的括号不会高亮，高亮样式由宿主的文本类型决定。
+- 静态着色：不支持按语言单独开关、任意自定义 hex 配色等交互能力（`syntax-decorations` provider 回调拿不到窗口/光标信息，也不会在光标移动时重算）；配色从 4 套内置调色板中选择，会随深色/浅色主题切换对应色值。
 - 设置通过主机设置 API 读取；如果 IDE 版本低于 API 1.21，设置页中的选项展示能力不可用，请使用 1.21+ 的 OpenIDEA。
 - 这是额外插件，不会替换 OpenIDEA 内置的彩虹括号设置（Color Scheme › Language Defaults › Rainbow brackets）；两者同时开启时会叠加，建议只保留一个。
 
@@ -85,10 +90,10 @@ python scripts/verify.py    # 用登记公钥验签并检查许可证声明
 
 ## 文件
 
-- `plugin.toml`：插件清单（id `lucky.rainbow-brackets`，贡献 `syntax-decorations` provider、设置页与 `editor.read` 权限）
+- `plugin.toml`：插件清单（id `lucky.rainbow-brackets`，贡献 `syntax-decorations`、`document-highlights` provider、`open-settings` 命令、状态栏入口、设置页与 `editor.read` 权限）
 - `settings.schema.json`：设置页定义（开关、配色和着色模式）
 - `src/lib.rs`：插件实现和单元测试
 - `vendor/openidea-plugin/`：OpenIDEA Rust 插件 SDK v0.1.60
-- `locales/zh-CN.json`：中文名称/描述
+- `locales/zh-CN.json`：中文翻译（设置文案、命令标题与状态栏提示）
 - `scripts/`：构建、打包签名和验签脚本
 - `PUBLISHING.md`：跨机器发布与市场登记说明

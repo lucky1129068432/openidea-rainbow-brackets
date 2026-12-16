@@ -2,7 +2,9 @@
 //!
 //! The plugin implements the `syntax-decorations` provider: the IDE hands it a
 //! bounded syntax snapshot of the visible editor ranges and the plugin answers
-//! with foreground marks.
+//! with foreground marks. It also implements `document-highlights` to mark the
+//! matching bracket pair next to the caret, and provides an `open-settings`
+//! command with a status-bar entry for quick access to its settings page.
 //!
 //! Users can choose a colour palette, a colouring mode, and individual rules
 //! through the plugin's `settings.schema.json` page:
@@ -23,9 +25,11 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
 use openidea_plugin::host;
+use openidea_plugin::language_features::{Document, Highlight, LanguageFeatures};
 use openidea_plugin::syntax_decorations::{
     SyntaxDecorationRequest, SyntaxDecorations, SyntaxMark, SyntaxNode,
 };
+use openidea_plugin::text;
 use openidea_plugin::{Error, Invocation, Plugin, Position, Range};
 
 /// Dark-theme and light-theme colour for each Classic palette entry.
@@ -103,6 +107,9 @@ pub const LINE_STRIDE: usize = 7;
 
 /// The host keeps at most this many marks per request.
 pub const MAX_MARKS: usize = 10_000;
+
+/// Command id declared in `plugin.toml` for opening the plugin settings page.
+pub const OPEN_SETTINGS_COMMAND: &str = "open-settings";
 
 /// Selectable palettes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -308,7 +315,8 @@ fn classify_node(nodes: &[SyntaxNode], index: usize) -> Option<(BracketKind, boo
     classify(&node.name, parent)
 }
 
-/// The plugin. Its only contribution is the `syntax-decorations` provider.
+/// The plugin: static rainbow colouring, live matching-pair highlights, and a
+/// command that opens its settings page.
 #[derive(Default)]
 pub struct RainbowBrackets;
 
@@ -319,7 +327,13 @@ impl Plugin for RainbowBrackets {
         _ctx: &Invocation,
         _arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
-        Err(Error::NotFound(id.to_owned()))
+        match id {
+            OPEN_SETTINGS_COMMAND => {
+                host::open_settings(None)?;
+                Ok(None)
+            }
+            _ => Err(Error::NotFound(id.to_owned())),
+        }
     }
 }
 
@@ -329,7 +343,16 @@ impl SyntaxDecorations for RainbowBrackets {
     }
 }
 
-openidea_plugin::register_plugin!(RainbowBrackets, syntax_decorations);
+impl LanguageFeatures for RainbowBrackets {
+    fn document_highlights(&mut self, doc: &Document, at: Position) -> Vec<Highlight> {
+        if !Settings::from_host().enabled {
+            return Vec::new();
+        }
+        bracket_pair_highlights(doc, at)
+    }
+}
+
+openidea_plugin::register_plugin!(RainbowBrackets, syntax_decorations, language_features);
 
 /// Builds the marks for one request with the default settings. Exposed for
 /// tests and reuse.
@@ -536,6 +559,102 @@ pub fn rainbow_marks_with(request: &SyntaxDecorationRequest, settings: &Settings
     marks
 }
 
+fn bracket_char_kind(byte: u8) -> Option<(BracketKind, bool)> {
+    match byte {
+        b'(' => Some((BracketKind::Paren, true)),
+        b')' => Some((BracketKind::Paren, false)),
+        b'[' => Some((BracketKind::Square, true)),
+        b']' => Some((BracketKind::Square, false)),
+        b'{' => Some((BracketKind::Curly, true)),
+        b'}' => Some((BracketKind::Curly, false)),
+        _ => None,
+    }
+}
+
+/// Finds a bracket immediately after the caret, or failing that, immediately
+/// before it. The returned offset is a byte offset into `bytes`.
+fn bracket_near_caret(bytes: &[u8], offset: usize) -> Option<(usize, BracketKind, bool)> {
+    if offset < bytes.len() {
+        if let Some((kind, opens)) = bracket_char_kind(bytes[offset]) {
+            return Some((offset, kind, opens));
+        }
+    }
+    if offset > 0 {
+        if let Some((kind, opens)) = bracket_char_kind(bytes[offset - 1]) {
+            return Some((offset - 1, kind, opens));
+        }
+    }
+    None
+}
+
+/// Finds the matching bracket for the bracket at `target_offset` using a
+/// nesting-aware stack. Only the target pair is returned; an unmatched or
+/// mismatched bracket returns `None`.
+fn find_bracket_pair(
+    bytes: &[u8],
+    target_offset: usize,
+    target_kind: BracketKind,
+    target_opens: bool,
+) -> Option<(usize, usize)> {
+    let mut stack: Vec<(BracketKind, usize)> = Vec::new();
+    for (offset, &byte) in bytes.iter().enumerate() {
+        let Some((kind, opens)) = bracket_char_kind(byte) else {
+            continue;
+        };
+        if opens {
+            stack.push((kind, offset));
+        } else {
+            if stack
+                .last()
+                .is_some_and(|&(open_kind, _)| open_kind == kind)
+            {
+                let (_, open_offset) = stack.pop().expect("stack is non-empty");
+                if open_offset == target_offset || offset == target_offset {
+                    return Some((open_offset, offset));
+                }
+            } else if offset == target_offset {
+                return None;
+            }
+            if target_opens && target_kind == kind && offset == target_offset {
+                return None;
+            }
+        }
+    }
+    None
+}
+
+fn bracket_highlight(text: &str, offset: usize) -> Highlight {
+    let start = text::position(text, offset);
+    let end = text::position(text, offset + 1);
+    Highlight {
+        range: Range { start, end },
+        kind: "text".into(),
+    }
+}
+
+/// Returns highlights for both brackets of the pair at the caret position.
+/// Positions use the editor's UTF-16 columns, and the result is empty when no
+/// bracket is adjacent to the caret or the bracket is not part of a valid pair.
+pub fn bracket_pair_highlights(doc: &Document, at: Position) -> Vec<Highlight> {
+    let Some(offset) = text::offset(&doc.text, at) else {
+        return Vec::new();
+    };
+    let bytes = doc.text.as_bytes();
+    let Some((target_offset, target_kind, target_opens)) = bracket_near_caret(bytes, offset)
+    else {
+        return Vec::new();
+    };
+    let Some((open_offset, close_offset)) =
+        find_bracket_pair(bytes, target_offset, target_kind, target_opens)
+    else {
+        return Vec::new();
+    };
+    vec![
+        bracket_highlight(&doc.text, open_offset),
+        bracket_highlight(&doc.text, close_offset),
+    ]
+}
+
 fn pair_brackets(nodes: &[SyntaxNode], brackets: &[usize]) -> (Vec<Option<usize>>, Vec<bool>) {
     let count = nodes.len();
     let mut mates: Vec<Option<usize>> = vec![None; count];
@@ -629,6 +748,7 @@ fn ranges_overlap(a: &Range, b: &Range) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openidea_plugin::language_features::Document;
     use openidea_plugin::syntax_decorations::SyntaxDocument;
 
     fn position(line: u32, character: u32) -> Position {
@@ -1175,5 +1295,97 @@ mod tests {
         assert_eq!(Algorithm::from_key("depth"), Algorithm::Depth);
         assert_eq!(Algorithm::from_key("line"), Algorithm::Line);
         assert_eq!(Algorithm::from_key("unknown"), Algorithm::Line);
+    }
+
+    fn document(text: &str) -> Document {
+        Document {
+            path: "/tmp/test.js".into(),
+            language: "javascript".into(),
+            version: 1,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn document_highlights_cover_both_brackets_next_to_the_caret() {
+        let doc = document("let x = (1 + 2);");
+        let marks = bracket_pair_highlights(&doc, position(0, 8));
+        assert_eq!(
+            marks,
+            vec![
+                Highlight {
+                    range: range(0, 8, 9),
+                    kind: "text".into(),
+                },
+                Highlight {
+                    range: range(0, 14, 15),
+                    kind: "text".into(),
+                },
+            ]
+        );
+        // The caret directly after the closing bracket finds the same pair.
+        assert_eq!(marks, bracket_pair_highlights(&doc, position(0, 15)));
+    }
+
+    #[test]
+    fn document_highlights_match_nested_and_adjacent_pairs() {
+        let doc = document("{([])}");
+        for (open, close) in [(0, 5), (1, 4), (2, 3)] {
+            let marks = bracket_pair_highlights(&doc, position(0, open));
+            assert_eq!(marks.len(), 2);
+            assert_eq!(marks[0].range, range(0, open, open + 1));
+            assert_eq!(marks[1].range, range(0, close, close + 1));
+        }
+
+        let adjacent = document("()[]");
+        let square = bracket_pair_highlights(&adjacent, position(0, 2));
+        assert_eq!(square[0].range, range(0, 2, 3));
+        assert_eq!(square[1].range, range(0, 3, 4));
+    }
+
+    #[test]
+    fn document_highlights_ignore_unmatched_and_mismatched_brackets() {
+        let mismatched = document("(]");
+        assert!(bracket_pair_highlights(&mismatched, position(0, 0)).is_empty());
+        assert!(bracket_pair_highlights(&mismatched, position(0, 1)).is_empty());
+
+        let crossed = document("([)]");
+        assert!(bracket_pair_highlights(&crossed, position(0, 0)).is_empty());
+        let square = bracket_pair_highlights(&crossed, position(0, 1));
+        assert_eq!(square[0].range, range(0, 1, 2));
+        assert_eq!(square[1].range, range(0, 3, 4));
+        assert!(bracket_pair_highlights(&crossed, position(0, 2)).is_empty());
+
+        let unclosed = document("f(abc");
+        assert!(bracket_pair_highlights(&unclosed, position(0, 1)).is_empty());
+        let stray_close = document("abc)");
+        assert!(bracket_pair_highlights(&stray_close, position(0, 3)).is_empty());
+        assert!(bracket_pair_highlights(&stray_close, position(0, 4)).is_empty());
+    }
+
+    #[test]
+    fn document_highlights_respect_multiline_positions_and_utf16_columns() {
+        let doc = document("let 名 = (\n    [1, 2]\n);");
+        let outer = bracket_pair_highlights(&doc, position(0, 8));
+        assert_eq!(outer[0].range, range(0, 8, 9));
+        assert_eq!(outer[1].range, range(2, 0, 1));
+
+        let inner = bracket_pair_highlights(&doc, position(1, 4));
+        assert_eq!(inner[0].range, range(1, 4, 5));
+        assert_eq!(inner[1].range, range(1, 9, 10));
+
+        let emoji = document("😀(x)");
+        let marks = bracket_pair_highlights(&emoji, position(0, 2));
+        assert_eq!(marks[0].range, range(0, 2, 3));
+        assert_eq!(marks[1].range, range(0, 4, 5));
+        let after_close = bracket_pair_highlights(&emoji, position(0, 5));
+        assert_eq!(after_close[1].range, range(0, 4, 5));
+    }
+
+    #[test]
+    fn document_highlights_are_empty_away_from_brackets() {
+        let doc = document("let x = 1;");
+        assert!(bracket_pair_highlights(&doc, position(0, 4)).is_empty());
+        assert!(bracket_pair_highlights(&doc, position(5, 0)).is_empty());
     }
 }

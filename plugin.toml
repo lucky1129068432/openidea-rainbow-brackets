@@ -13,8 +13,18 @@ wasm = "dist/plugin.wasm"
 required = ["editor.read"]
 
 [[contributes.providers]]
-kinds = ["syntax-decorations"]
+kinds = ["syntax-decorations", "document-highlights"]
 languages = ["*"]
+
+[[contributes.commands]]
+id = "open-settings"
+title = "Rainbow Brackets: Open Settings"
+
+[[contributes.statusBar]]
+id = "rainbow-brackets-open-settings"
+text = "Rainbow Brackets\u200B"
+tooltip = "Open Rainbow Brackets settings"
+command = "open-settings"
 
 [contributes.settings]
 # OpenIDEA's built-in zh-CN catalogue translates the exact title "Rainbow Brackets"

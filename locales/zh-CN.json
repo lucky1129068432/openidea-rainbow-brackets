@@ -23,5 +23,7 @@
   "Color generic angle brackets": "为泛型尖括号着色",
   "When enabled, < and > inside generic type argument lists (for example in TypeScript, Java, Rust, C++, and Go) are treated as brackets and colored. Disable this if generic angle brackets are confused with comparison operators in your code.": "开启后，TypeScript、Java、Rust、C++、Go 等泛型类型参数列表中的 < 和 > 也会被当作括号着色。如果泛型尖括号容易与比较运算符混淆，可以关闭此项。",
   "Color matched pairs only": "只为配对的括号着色",
-  "When enabled, only brackets that have a matching partner are colored; unmatched brackets keep the editor's default color. When disabled, every recognized bracket is colored by its position.": "开启后，只有成功配对的括号才会着色，未配对的括号保持编辑器默认颜色。关闭后，所有识别到的括号都会按位置着色。"
+  "When enabled, only brackets that have a matching partner are colored; unmatched brackets keep the editor's default color. When disabled, every recognized bracket is colored by its position.": "开启后，只有成功配对的括号才会着色，未配对的括号保持编辑器默认颜色。关闭后，所有识别到的括号都会按位置着色。",
+  "Rainbow Brackets: Open Settings": "Rainbow Brackets：打开设置",
+  "Open Rainbow Brackets settings": "打开 Rainbow Brackets 插件设置"
 }

@@ -8,6 +8,8 @@
 - Four 12-color palettes: Classic, Pastel, Vivid, and Solarized, each with dark and light theme values.
 - Two coloring modes: line-based (spreads colors across lines and positions) and nesting depth.
 - HTML/JSX opening and closing tag pairs (including fragments and self-closing tags) now color the complete tag ranges with one shared color.
+- Live matching-pair highlight: when the caret is next to `(`, `)`, `[`, `]`, `{`, or `}`, both brackets of the matched pair are highlighted using the editor's occurrence highlight, with nesting-aware matching and no highlight for unmatched or mismatched brackets.
+- A `Rainbow Brackets: Open Settings` command and a status-bar entry that open the plugin's settings page.
 
 ## 0.1.0
 
