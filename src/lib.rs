@@ -395,12 +395,166 @@ fn classify_node(nodes: &[SyntaxNode], index: usize) -> Option<(BracketKind, boo
     classify(&node.name, parent)
 }
 
+const MAX_SYNTAX_SNAPSHOTS: usize = 16;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SyntaxBracket {
+    range: Range,
+    kind: BracketKind,
+    opens: bool,
+}
+
+struct SyntaxSnapshot {
+    path: String,
+    language: String,
+    version: u64,
+    serial: u64,
+    brackets: Vec<SyntaxBracket>,
+}
+
 /// The plugin: static rainbow colouring, live matching-pair highlights, bracket
 /// hover details, nesting-depth inlay hints, and a command that opens its
 /// settings page.
 #[derive(Default)]
 pub struct RainbowBrackets {
     cache: BracketCache,
+    syntax: HashMap<String, SyntaxSnapshot>,
+    syntax_serial: u64,
+}
+
+impl RainbowBrackets {
+    fn record_syntax_snapshot(&mut self, request: &SyntaxDecorationRequest) {
+        let mut brackets = Vec::new();
+        for index in 0..request.nodes.len() {
+            let Some((kind, opens)) = classify_node(&request.nodes, index) else {
+                continue;
+            };
+            if !matches!(kind, BracketKind::Paren | BracketKind::Square | BracketKind::Curly) {
+                continue;
+            }
+            brackets.push(SyntaxBracket {
+                range: request.nodes[index].range.clone(),
+                kind,
+                opens,
+            });
+        }
+        brackets.sort_by(|a, b| cmp_range(&a.range, &b.range));
+        brackets.dedup_by(|a, b| {
+            a.range == b.range && a.kind == b.kind && a.opens == b.opens
+        });
+
+        self.syntax_serial = self.syntax_serial.wrapping_add(1);
+        let path = request.document.path.clone();
+        if self.syntax.len() >= MAX_SYNTAX_SNAPSHOTS && !self.syntax.contains_key(&path) {
+            self.syntax.clear();
+        }
+        self.syntax.insert(
+            path.clone(),
+            SyntaxSnapshot {
+                path,
+                language: request.document.language.clone(),
+                version: request.document.version,
+                serial: self.syntax_serial,
+                brackets,
+            },
+        );
+    }
+
+    fn document_highlights_with_settings(
+        &mut self,
+        doc: &Document,
+        at: Position,
+        settings: &Settings,
+    ) -> Vec<Highlight> {
+        if !settings.enabled || settings.language_disabled(&doc.language) {
+            return Vec::new();
+        }
+        let Some(offset) = text::offset(&doc.text, at) else {
+            return Vec::new();
+        };
+        let Some((target_offset, _, _)) = bracket_near_caret(doc.text.as_bytes(), offset) else {
+            return Vec::new();
+        };
+        let snapshot = match self.syntax.get(&doc.path) {
+            Some(snapshot)
+                if snapshot.path == doc.path
+                    && snapshot.language == doc.language
+                    && snapshot.version == doc.version =>
+            {
+                snapshot
+            }
+            _ => return Vec::new(),
+        };
+        let target_position = text::position(&doc.text, target_offset);
+        let Some(target_index) =
+            syntax_bracket_at(snapshot, &doc.text, target_offset, target_position)
+        else {
+            return Vec::new();
+        };
+        let Some((open_index, close_index, _)) =
+            self.cache.match_at(doc, snapshot, target_offset, target_index)
+        else {
+            return Vec::new();
+        };
+        let open = &snapshot.brackets[open_index];
+        let close = &snapshot.brackets[close_index];
+        if !bracket_range_matches(&doc.text, open) || !bracket_range_matches(&doc.text, close) {
+            return Vec::new();
+        }
+        vec![
+            Highlight {
+                range: open.range.clone(),
+                kind: "text".into(),
+            },
+            Highlight {
+                range: close.range.clone(),
+                kind: "text".into(),
+            },
+        ]
+    }
+
+    fn hover_with_settings(
+        &mut self,
+        doc: &Document,
+        at: Position,
+        settings: &Settings,
+    ) -> Option<Hover> {
+        if !(settings.enabled && settings.hover_info)
+            || settings.language_disabled(&doc.language)
+        {
+            return None;
+        }
+        let offset = text::offset(&doc.text, at)?;
+        let byte = *doc.text.as_bytes().get(offset)?;
+        let (kind, opens) = bracket_char_kind(byte)?;
+        let snapshot = match self.syntax.get(&doc.path) {
+            Some(snapshot)
+                if snapshot.path == doc.path
+                    && snapshot.language == doc.language
+                    && snapshot.version == doc.version =>
+            {
+                snapshot
+            }
+            _ => return None,
+        };
+        let target_position = text::position(&doc.text, offset);
+        let target_index = syntax_bracket_at(snapshot, &doc.text, offset, target_position)?;
+        let matched = self.cache.match_at(doc, snapshot, offset, target_index);
+        let matched_ranges = matched.and_then(|(open_index, close_index, depth)| {
+            let open = &snapshot.brackets[open_index];
+            let close = &snapshot.brackets[close_index];
+            (bracket_range_matches(&doc.text, open) && bracket_range_matches(&doc.text, close))
+                .then(|| (open.range.clone(), close.range.clone(), depth))
+        });
+        Some(hover_for_bracket(
+            doc,
+            offset,
+            byte,
+            kind,
+            opens,
+            matched_ranges,
+        ))
+    }
 }
 
 impl Plugin for RainbowBrackets {
@@ -422,42 +576,21 @@ impl Plugin for RainbowBrackets {
 
 impl SyntaxDecorations for RainbowBrackets {
     fn syntax_decorations(&mut self, request: &SyntaxDecorationRequest) -> Vec<SyntaxMark> {
-        rainbow_marks_with(request, &Settings::from_host())
+        let settings = Settings::from_host();
+        self.record_syntax_snapshot(request);
+        rainbow_marks_with(request, &settings)
     }
 }
 
 impl LanguageFeatures for RainbowBrackets {
     fn document_highlights(&mut self, doc: &Document, at: Position) -> Vec<Highlight> {
-        let settings = Settings::from_host();
-        if !settings.enabled || settings.language_disabled(&doc.language) {
-            return Vec::new();
-        }
-        let Some(offset) = text::offset(&doc.text, at) else {
-            return Vec::new();
-        };
-        let Some((target_offset, _, _)) = bracket_near_caret(doc.text.as_bytes(), offset) else {
-            return Vec::new();
-        };
-        match self.cache.match_at(doc, target_offset) {
-            Some(matched) => highlights_for_match(&doc.text, matched),
-            None => Vec::new(),
-        }
+        self.document_highlights_with_settings(doc, at, &Settings::from_host())
     }
 }
 
 impl HoverProvider for RainbowBrackets {
     fn hover(&mut self, doc: &Document, at: Position) -> Option<Hover> {
-        let settings = Settings::from_host();
-        if !(settings.enabled && settings.hover_info)
-            || settings.language_disabled(&doc.language)
-        {
-            return None;
-        }
-        let offset = text::offset(&doc.text, at)?;
-        let byte = *doc.text.as_bytes().get(offset)?;
-        let (kind, opens) = bracket_char_kind(byte)?;
-        let matched = self.cache.match_at(doc, offset);
-        Some(hover_for_bracket(doc, offset, byte, kind, opens, matched))
+        self.hover_with_settings(doc, at, &Settings::from_host())
     }
 }
 
@@ -714,23 +847,26 @@ fn bracket_near_caret(bytes: &[u8], offset: usize) -> Option<(usize, BracketKind
     None
 }
 
-/// Remembers bracket-pair lookups for the most recently seen document version,
-/// so moving the caret inside the same bracket pair does not rescan the file.
+/// Remembers bracket-pair lookups for the most recently seen document version
+/// and syntax snapshot, so moving the caret inside the same bracket pair does
+/// not rescan the visible syntax tokens.
 #[derive(Default)]
 struct BracketCache {
     path: String,
     language: String,
     version: u64,
     text_len: usize,
+    syntax_serial: u64,
     entries: HashMap<usize, Option<(usize, usize, usize)>>,
 }
 
 impl BracketCache {
-    fn ensure(&mut self, doc: &Document) {
+    fn ensure(&mut self, doc: &Document, syntax_serial: u64) {
         if self.path == doc.path
             && self.language == doc.language
             && self.version == doc.version
             && self.text_len == doc.text.len()
+            && self.syntax_serial == syntax_serial
         {
             return;
         }
@@ -738,52 +874,89 @@ impl BracketCache {
         self.language.clone_from(&doc.language);
         self.version = doc.version;
         self.text_len = doc.text.len();
+        self.syntax_serial = syntax_serial;
         self.entries.clear();
     }
 
-    fn match_at(&mut self, doc: &Document, offset: usize) -> Option<(usize, usize, usize)> {
-        self.ensure(doc);
+    fn match_at(
+        &mut self,
+        doc: &Document,
+        snapshot: &SyntaxSnapshot,
+        offset: usize,
+        target_index: usize,
+    ) -> Option<(usize, usize, usize)> {
+        self.ensure(doc, snapshot.serial);
         if let Some(&cached) = self.entries.get(&offset) {
             return cached;
         }
-        let result = find_bracket_match(doc.text.as_bytes(), offset);
+        let result = match_syntax_bracket(&snapshot.brackets, target_index);
         self.entries.insert(offset, result);
-        if let Some((open_offset, close_offset, _)) = result {
-            self.entries.insert(open_offset, result);
-            self.entries.insert(close_offset, result);
-        }
         result
     }
 }
 
-/// Finds the matching bracket for the bracket at `target_offset` using a
-/// nesting-aware stack. Only the target pair is returned; an unmatched or
-/// mismatched bracket returns `None`.
-fn find_bracket_match(bytes: &[u8], target_offset: usize) -> Option<(usize, usize, usize)> {
-    bracket_char_kind(*bytes.get(target_offset)?)?;
-    let mut stack: Vec<(BracketKind, usize)> = Vec::new();
-    for (offset, &byte) in bytes.iter().enumerate() {
-        let Some((kind, opens)) = bracket_char_kind(byte) else {
-            continue;
-        };
-        if opens {
-            stack.push((kind, offset));
-        } else {
-            if stack
-                .last()
-                .is_some_and(|&(open_kind, _)| open_kind == kind)
-            {
-                let (_, open_offset) = stack.pop().expect("stack is non-empty");
-                let depth = stack.len() + 1;
-                if open_offset == target_offset || offset == target_offset {
-                    return Some((open_offset, offset, depth));
-                }
-            } else if offset == target_offset {
-                return None;
+/// Finds the matching bracket for the target syntax-token index using a
+/// nesting-aware stack. The syntax snapshot contains only visible tokens, so a
+/// pair whose other half is outside the snapshot stays unmatched and is not
+/// highlighted.
+fn match_syntax_bracket(
+    brackets: &[SyntaxBracket],
+    target_index: usize,
+) -> Option<(usize, usize, usize)> {
+    let mut stack: Vec<usize> = Vec::new();
+    for (index, bracket) in brackets.iter().enumerate() {
+        if bracket.opens {
+            stack.push(index);
+        } else if stack
+            .last()
+            .is_some_and(|&top| brackets[top].kind == bracket.kind)
+        {
+            let open_index = stack.pop().expect("stack is non-empty");
+            let depth = stack.len() + 1;
+            if open_index == target_index || index == target_index {
+                return Some((open_index, index, depth));
             }
         }
     }
     None
+}
+
+fn syntax_bracket_at(
+    snapshot: &SyntaxSnapshot,
+    text: &str,
+    target_offset: usize,
+    position: Position,
+) -> Option<usize> {
+    let index = snapshot
+        .brackets
+        .binary_search_by(|bracket| cmp_position(&bracket.range.start, &position))
+        .ok()?;
+    let bracket = &snapshot.brackets[index];
+    let byte = *text.as_bytes().get(target_offset)?;
+    let (kind, opens) = bracket_char_kind(byte)?;
+    if bracket.kind != kind || bracket.opens != opens || !bracket_range_matches(text, bracket) {
+        return None;
+    }
+    Some(index)
+}
+
+fn bracket_range_matches(text: &str, bracket: &SyntaxBracket) -> bool {
+    let Some(start) = text::offset(text, bracket.range.start) else {
+        return false;
+    };
+    let Some(end) = text::offset(text, bracket.range.end) else {
+        return false;
+    };
+    if end != start + 1 {
+        return false;
+    }
+    let Some(byte) = text.as_bytes().get(start) else {
+        return false;
+    };
+    match bracket_char_kind(*byte) {
+        Some((kind, opens)) => kind == bracket.kind && opens == bracket.opens,
+        None => false,
+    }
 }
 
 fn char_range(text: &str, offset: usize) -> Range {
@@ -792,36 +965,16 @@ fn char_range(text: &str, offset: usize) -> Range {
     Range { start, end }
 }
 
-fn bracket_highlight(text: &str, offset: usize) -> Highlight {
-    Highlight {
-        range: char_range(text, offset),
-        kind: "text".into(),
+fn bracket_symbol(kind: BracketKind, opens: bool) -> char {
+    match (kind, opens) {
+        (BracketKind::Paren, true) => '(',
+        (BracketKind::Paren, false) => ')',
+        (BracketKind::Square, true) => '[',
+        (BracketKind::Square, false) => ']',
+        (BracketKind::Curly, true) => '{',
+        (BracketKind::Curly, false) => '}',
+        _ => '?',
     }
-}
-
-fn highlights_for_match(text: &str, matched: (usize, usize, usize)) -> Vec<Highlight> {
-    let (open_offset, close_offset, _) = matched;
-    vec![
-        bracket_highlight(text, open_offset),
-        bracket_highlight(text, close_offset),
-    ]
-}
-
-/// Returns highlights for both brackets of the pair at the caret position.
-/// Positions use the editor's UTF-16 columns, and the result is empty when no
-/// bracket is adjacent to the caret or the bracket is not part of a valid pair.
-pub fn bracket_pair_highlights(doc: &Document, at: Position) -> Vec<Highlight> {
-    let Some(offset) = text::offset(&doc.text, at) else {
-        return Vec::new();
-    };
-    let bytes = doc.text.as_bytes();
-    let Some((target_offset, _, _)) = bracket_near_caret(bytes, offset) else {
-        return Vec::new();
-    };
-    let Some((open_offset, close_offset, _)) = find_bracket_match(bytes, target_offset) else {
-        return Vec::new();
-    };
-    highlights_for_match(&doc.text, (open_offset, close_offset, 0))
 }
 
 fn hover_for_bracket(
@@ -830,7 +983,7 @@ fn hover_for_bracket(
     byte: u8,
     kind: BracketKind,
     opens: bool,
-    matched: Option<(usize, usize, usize)>,
+    matched: Option<(Range, Range, usize)>,
 ) -> Hover {
     let kind_name = match kind {
         BracketKind::Paren => "圆括号",
@@ -839,10 +992,13 @@ fn hover_for_bracket(
         _ => "括号",
     };
     let body = match matched {
-        Some((open_offset, close_offset, depth)) => {
-            let mate_offset = if opens { close_offset } else { open_offset };
-            let mate = text::position(&doc.text, mate_offset);
-            let mate_symbol = doc.text.as_bytes()[mate_offset] as char;
+        Some((open_range, close_range, depth)) => {
+            let mate = if opens {
+                close_range.start
+            } else {
+                open_range.start
+            };
+            let mate_symbol = bracket_symbol(kind, !opens);
             format!(
                 "**Rainbow Brackets**\n\n括号：`{}`（{}）\n\n匹配括号：`{}`，第 {} 行第 {} 列\n\n嵌套层级：{}",
                 byte as char,
@@ -859,17 +1015,6 @@ fn hover_for_bracket(
         ),
     };
     Hover::new(body).range(char_range(&doc.text, offset))
-}
-
-/// Describes the bracket at `at`, including the matched bracket's position and
-/// this pair's nesting depth. Returns `None` when the character at `at` is not
-/// one of `()[]{}`.
-pub fn bracket_hover(doc: &Document, at: Position) -> Option<Hover> {
-    let offset = text::offset(&doc.text, at)?;
-    let byte = *doc.text.as_bytes().get(offset)?;
-    let (kind, opens) = bracket_char_kind(byte)?;
-    let matched = find_bracket_match(doc.text.as_bytes(), offset);
-    Some(hover_for_bracket(doc, offset, byte, kind, opens, matched))
 }
 
 fn position_in_range(visible: &Range, at: &Position) -> bool {
@@ -1626,10 +1771,88 @@ mod tests {
         }
     }
 
+    fn bracket_offsets(text: &str) -> Vec<usize> {
+        text.bytes()
+            .enumerate()
+            .filter_map(|(offset, byte)| {
+                matches!(byte, b'(' | b')' | b'[' | b']' | b'{' | b'}').then_some(offset)
+            })
+            .collect()
+    }
+
+    fn syntax_request_for(
+        doc: &Document,
+        bracket_offsets: &[usize],
+    ) -> SyntaxDecorationRequest {
+        let end = text::position(&doc.text, doc.text.len());
+        let mut nodes = vec![SyntaxNode {
+            name: "Program".into(),
+            range: Range {
+                start: position(0, 0),
+                end,
+            },
+            parent: None,
+        }];
+        for &offset in bracket_offsets {
+            let byte = doc.text.as_bytes()[offset] as char;
+            let start = text::position(&doc.text, offset);
+            let end = text::position(&doc.text, offset + 1);
+            nodes.push(SyntaxNode {
+                name: byte.to_string(),
+                range: Range { start, end },
+                parent: Some(0),
+            });
+        }
+        SyntaxDecorationRequest {
+            document: SyntaxDocument {
+                path: doc.path.clone(),
+                language: doc.language.clone(),
+                version: doc.version,
+            },
+            ranges: vec![Range {
+                start: position(0, 0),
+                end,
+            }],
+            nodes,
+        }
+    }
+
+    fn load_syntax(plugin: &mut RainbowBrackets, doc: &Document) {
+        let offsets = bracket_offsets(&doc.text);
+        plugin.record_syntax_snapshot(&syntax_request_for(doc, &offsets));
+    }
+
+    fn highlight_with_syntax(
+        doc: &Document,
+        line: u32,
+        character: u32,
+    ) -> Vec<Highlight> {
+        let mut plugin = RainbowBrackets::default();
+        load_syntax(&mut plugin, doc);
+        plugin.document_highlights_with_settings(
+            doc,
+            position(line, character),
+            &Settings::default(),
+        )
+    }
+
+    fn hover_with_syntax(doc: &Document, line: u32, character: u32) -> Option<Hover> {
+        let mut plugin = RainbowBrackets::default();
+        load_syntax(&mut plugin, doc);
+        plugin.hover_with_settings(
+            doc,
+            position(line, character),
+            &Settings {
+                hover_info: true,
+                ..Default::default()
+            },
+        )
+    }
+
     #[test]
     fn document_highlights_cover_both_brackets_next_to_the_caret() {
         let doc = document("let x = (1 + 2);");
-        let marks = bracket_pair_highlights(&doc, position(0, 8));
+        let marks = highlight_with_syntax(&doc, 0, 8);
         assert_eq!(
             marks,
             vec![
@@ -1644,21 +1867,21 @@ mod tests {
             ]
         );
         // The caret directly after the closing bracket finds the same pair.
-        assert_eq!(marks, bracket_pair_highlights(&doc, position(0, 15)));
+        assert_eq!(marks, highlight_with_syntax(&doc, 0, 15));
     }
 
     #[test]
     fn document_highlights_match_nested_and_adjacent_pairs() {
         let doc = document("{([])}");
         for (open, close) in [(0, 5), (1, 4), (2, 3)] {
-            let marks = bracket_pair_highlights(&doc, position(0, open));
+            let marks = highlight_with_syntax(&doc, 0, open);
             assert_eq!(marks.len(), 2);
             assert_eq!(marks[0].range, range(0, open, open + 1));
             assert_eq!(marks[1].range, range(0, close, close + 1));
         }
 
         let adjacent = document("()[]");
-        let square = bracket_pair_highlights(&adjacent, position(0, 2));
+        let square = highlight_with_syntax(&adjacent, 0, 2);
         assert_eq!(square[0].range, range(0, 2, 3));
         assert_eq!(square[1].range, range(0, 3, 4));
     }
@@ -1666,64 +1889,64 @@ mod tests {
     #[test]
     fn document_highlights_ignore_unmatched_and_mismatched_brackets() {
         let mismatched = document("(]");
-        assert!(bracket_pair_highlights(&mismatched, position(0, 0)).is_empty());
-        assert!(bracket_pair_highlights(&mismatched, position(0, 1)).is_empty());
+        assert!(highlight_with_syntax(&mismatched, 0, 0).is_empty());
+        assert!(highlight_with_syntax(&mismatched, 0, 1).is_empty());
 
         let crossed = document("([)]");
-        assert!(bracket_pair_highlights(&crossed, position(0, 0)).is_empty());
-        let square = bracket_pair_highlights(&crossed, position(0, 1));
+        assert!(highlight_with_syntax(&crossed, 0, 0).is_empty());
+        let square = highlight_with_syntax(&crossed, 0, 1);
         assert_eq!(square[0].range, range(0, 1, 2));
         assert_eq!(square[1].range, range(0, 3, 4));
-        assert!(bracket_pair_highlights(&crossed, position(0, 2)).is_empty());
+        assert!(highlight_with_syntax(&crossed, 0, 2).is_empty());
 
         let unclosed = document("f(abc");
-        assert!(bracket_pair_highlights(&unclosed, position(0, 1)).is_empty());
+        assert!(highlight_with_syntax(&unclosed, 0, 1).is_empty());
         let stray_close = document("abc)");
-        assert!(bracket_pair_highlights(&stray_close, position(0, 3)).is_empty());
-        assert!(bracket_pair_highlights(&stray_close, position(0, 4)).is_empty());
+        assert!(highlight_with_syntax(&stray_close, 0, 3).is_empty());
+        assert!(highlight_with_syntax(&stray_close, 0, 4).is_empty());
     }
 
     #[test]
     fn document_highlights_respect_multiline_positions_and_utf16_columns() {
         let doc = document("let 名 = (\n    [1, 2]\n);");
-        let outer = bracket_pair_highlights(&doc, position(0, 8));
+        let outer = highlight_with_syntax(&doc, 0, 8);
         assert_eq!(outer[0].range, range(0, 8, 9));
         assert_eq!(outer[1].range, range(2, 0, 1));
 
-        let inner = bracket_pair_highlights(&doc, position(1, 4));
+        let inner = highlight_with_syntax(&doc, 1, 4);
         assert_eq!(inner[0].range, range(1, 4, 5));
         assert_eq!(inner[1].range, range(1, 9, 10));
 
         let emoji = document("😀(x)");
-        let marks = bracket_pair_highlights(&emoji, position(0, 2));
+        let marks = highlight_with_syntax(&emoji, 0, 2);
         assert_eq!(marks[0].range, range(0, 2, 3));
         assert_eq!(marks[1].range, range(0, 4, 5));
-        let after_close = bracket_pair_highlights(&emoji, position(0, 5));
+        let after_close = highlight_with_syntax(&emoji, 0, 5);
         assert_eq!(after_close[1].range, range(0, 4, 5));
     }
 
     #[test]
     fn document_highlights_are_empty_away_from_brackets() {
         let doc = document("let x = 1;");
-        assert!(bracket_pair_highlights(&doc, position(0, 4)).is_empty());
-        assert!(bracket_pair_highlights(&doc, position(5, 0)).is_empty());
+        assert!(highlight_with_syntax(&doc, 0, 4).is_empty());
+        assert!(highlight_with_syntax(&doc, 5, 0).is_empty());
     }
 
     #[test]
     fn hover_on_bracket_describes_pair_and_nesting_depth() {
         let doc = document("let x = ((1 + 2));");
 
-        let outer = bracket_hover(&doc, position(0, 8)).expect("outer bracket hover");
+        let outer = hover_with_syntax(&doc, 0, 8).expect("outer bracket hover");
         assert_eq!(outer.range, Some(range(0, 8, 9)));
         assert!(outer.markdown.contains("圆括号"));
         assert!(outer.markdown.contains("匹配括号：`)`，第 1 行第 17 列"));
         assert!(outer.markdown.contains("嵌套层级：1"));
 
-        let inner = bracket_hover(&doc, position(0, 9)).expect("inner bracket hover");
+        let inner = hover_with_syntax(&doc, 0, 9).expect("inner bracket hover");
         assert!(inner.markdown.contains("匹配括号：`)`，第 1 行第 16 列"));
         assert!(inner.markdown.contains("嵌套层级：2"));
 
-        let close = bracket_hover(&doc, position(0, 15)).expect("closing bracket hover");
+        let close = hover_with_syntax(&doc, 0, 15).expect("closing bracket hover");
         assert_eq!(close.range, Some(range(0, 15, 16)));
         assert!(close.markdown.contains("匹配括号：`(`，第 1 行第 10 列"));
         assert!(close.markdown.contains("嵌套层级：2"));
@@ -1732,20 +1955,100 @@ mod tests {
     #[test]
     fn hover_reports_unmatched_brackets_and_utf16_columns() {
         let unmatched = document("(]");
-        let hover = bracket_hover(&unmatched, position(0, 0)).expect("unmatched hover");
+        let hover = hover_with_syntax(&unmatched, 0, 0).expect("unmatched hover");
         assert!(hover.markdown.contains("未找到匹配的括号"));
-        let stray_close = bracket_hover(&unmatched, position(0, 1)).expect("stray close hover");
+        let stray_close = hover_with_syntax(&unmatched, 0, 1).expect("stray close hover");
         assert!(stray_close.markdown.contains("未找到匹配的括号"));
-        assert!(bracket_hover(&unmatched, position(0, 2)).is_none());
+        assert!(hover_with_syntax(&unmatched, 0, 2).is_none());
 
         let emoji = document("😀(\n)");
-        let hover = bracket_hover(&emoji, position(0, 2)).expect("emoji line hover");
+        let hover = hover_with_syntax(&emoji, 0, 2).expect("emoji line hover");
         assert_eq!(hover.range, Some(range(0, 2, 3)));
         assert!(hover.markdown.contains("匹配括号：`)`，第 2 行第 1 列"));
         assert!(hover.markdown.contains("嵌套层级：1"));
 
         let plain = document("let x = 1;");
-        assert!(bracket_hover(&plain, position(0, 4)).is_none());
+        assert!(hover_with_syntax(&plain, 0, 4).is_none());
+    }
+
+    #[test]
+    fn document_highlights_ignore_brackets_in_string_literals() {
+        let doc = document("const value = foo(\")\");");
+        let mut plugin = RainbowBrackets::default();
+        // Only the call's `(` and `)` are syntax tokens; the `)` inside the
+        // string literal is part of a string node and not a delimiter token.
+        plugin.record_syntax_snapshot(&syntax_request_for(&doc, &[17, 21]));
+
+        let highlights = plugin.document_highlights_with_settings(
+            &doc,
+            position(0, 17),
+            &Settings::default(),
+        );
+        assert_eq!(
+            highlights,
+            vec![
+                Highlight {
+                    range: range(0, 17, 18),
+                    kind: "text".into(),
+                },
+                Highlight {
+                    range: range(0, 21, 22),
+                    kind: "text".into(),
+                },
+            ]
+        );
+        assert!(plugin
+            .document_highlights_with_settings(
+                &doc,
+                position(0, 19),
+                &Settings::default(),
+            )
+            .is_empty());
+
+        let hover = plugin
+            .hover_with_settings(
+                &doc,
+                position(0, 17),
+                &Settings {
+                    hover_info: true,
+                    ..Default::default()
+                },
+            )
+            .expect("call bracket hover");
+        assert!(hover
+            .markdown
+            .contains("匹配括号：`)`，第 1 行第 22 列"));
+        assert!(plugin
+            .hover_with_settings(
+                &doc,
+                position(0, 19),
+                &Settings {
+                    hover_info: true,
+                    ..Default::default()
+                },
+            )
+            .is_none());
+
+        // Without a matching syntax snapshot the features stay disabled rather
+        // than falling back to raw text pairing.
+        let mut without_syntax = RainbowBrackets::default();
+        assert!(without_syntax
+            .document_highlights_with_settings(
+                &doc,
+                position(0, 17),
+                &Settings::default(),
+            )
+            .is_empty());
+        assert!(without_syntax
+            .hover_with_settings(
+                &doc,
+                position(0, 17),
+                &Settings {
+                    hover_info: true,
+                    ..Default::default()
+                },
+            )
+            .is_none());
     }
 
     #[test]
@@ -1825,15 +2128,67 @@ mod tests {
     #[test]
     fn bracket_cache_reuses_entries_and_invalidates_by_version() {
         let doc = document("((x))");
-        let mut cache = BracketCache::default();
-        assert_eq!(cache.match_at(&doc, 0), Some((0, 4, 1)));
-        assert_eq!(cache.match_at(&doc, 4), Some((0, 4, 1)));
+        let mut plugin = RainbowBrackets::default();
+        plugin.record_syntax_snapshot(&syntax_request_for(&doc, &[0, 1, 3, 4]));
+        let outer = plugin.document_highlights_with_settings(
+            &doc,
+            position(0, 0),
+            &Settings::default(),
+        );
+        assert_eq!(
+            outer,
+            vec![
+                Highlight {
+                    range: range(0, 0, 1),
+                    kind: "text".into(),
+                },
+                Highlight {
+                    range: range(0, 4, 5),
+                    kind: "text".into(),
+                },
+            ]
+        );
+        // The cached entry is reused for the same document version.
+        assert_eq!(
+            plugin.document_highlights_with_settings(
+                &doc,
+                position(0, 0),
+                &Settings::default(),
+            ),
+            outer
+        );
 
         let changed = Document {
             version: 2,
             text: "(x)".into(),
             ..doc.clone()
         };
-        assert_eq!(cache.match_at(&changed, 0), Some((0, 2, 1)));
+        // A stale snapshot for version 1 must not be used for version 2.
+        assert!(plugin
+            .document_highlights_with_settings(
+                &changed,
+                position(0, 0),
+                &Settings::default(),
+            )
+            .is_empty());
+        plugin.record_syntax_snapshot(&syntax_request_for(&changed, &[0, 2]));
+        let next = plugin.document_highlights_with_settings(
+            &changed,
+            position(0, 0),
+            &Settings::default(),
+        );
+        assert_eq!(
+            next,
+            vec![
+                Highlight {
+                    range: range(0, 0, 1),
+                    kind: "text".into(),
+                },
+                Highlight {
+                    range: range(0, 2, 3),
+                    kind: "text".into(),
+                },
+            ]
+        );
     }
 }
