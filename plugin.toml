@@ -17,5 +17,5 @@ kinds = ["syntax-decorations"]
 languages = ["*"]
 
 [contributes.settings]
-title = "Rainbow Brackets settings"
+title = "Rainbow Brackets"
 schema = "settings.schema.json"
