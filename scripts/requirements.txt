@@ -1,2 +1,2 @@
-blake3>=1.5
+blake3>=1.0.12
 cryptography>=42
