@@ -91,7 +91,22 @@ dist/lucky.rainbow-brackets-<version>.oiplugin
 
 注意：归档里 `SIGNATURE.json` 的 ZIP 时间戳会让每次重新打包出的 `.oiplugin` 文件拥有不同的 `sha256`，即使内容完全一致。发布时请使用本次运行 `scripts/package.py` 输出的 `sha256`，并把同一个 `.oiplugin` 文件上传到 Release；`verify.py` 校验的是包内容 digest 和签名，不受 ZIP 时间戳影响。如果以后在插件清单里新增了图标等随包资源，需要同步更新 `scripts/package.py` 的 `discover_digest_files()`。
 
-## 发布新版本
+## GitHub Actions 一键发布（推荐）
+
+仓库已配置 `.github/workflows/publish.yml`。以后在任何电脑（甚至手机）登录 GitHub，打开仓库的 **Actions → Publish to OpenIDEA Marketplace → Run workflow** 即可：
+
+- `version`：留空则读取 `plugin.toml` 的版本；填写时必须与 `plugin.toml` 一致；
+- `overwrite`：是否允许覆盖同版本的 Release 附件和登记条目（默认关闭；已合并发布的版本请改版本号，不要覆盖）；
+- `dry_run`：只构建、打包签名和验签，不创建 Release 或 PR，适合先试跑。
+
+工作流使用仓库的两个 Secret（Settings → Secrets and variables → Actions）：
+
+- `OPENIDEA_KEY_B64`：签名私钥 `lucky.key` 文件里的 base64 内容；
+- `REGISTRY_TOKEN`：能更新 fork `lucky1129068432/openidea-plugins` 并向 `l0ng-ai/openidea-plugins` 提交 PR 的 GitHub Token（classic PAT 需要 `repo` scope）。
+
+本仓库已经配置好这两个 Secret；如果以后更换密钥/Token，到仓库设置里更新即可。工作流会执行：单元测试 + 构建 wasm → `scripts/package.py` 签名 → `scripts/verify.py` 验签 → 创建/更新 GitHub Release 并上传 `.oiplugin` → `scripts/update_registry.py` 把 fork 分支 `registry/lucky.rainbow-brackets-v<version>` 重置到 upstream `main`，追加新版本条目并创建或更新向 `l0ng-ai/openidea-plugins` 提交的 PR。
+
+## 手动发布新版本（本地命令）
 
 1. 修改 `plugin.toml` 的 `version`（建议同时同步 `Cargo.toml` 的 `version`），更新文档和 `LICENSE`（如果新增第三方组件）。
 2. 运行 `scripts/build.ps1`（或 `build.sh`），再运行 `scripts/package.py` 和 `scripts/verify.py`。
@@ -124,4 +139,4 @@ dist/lucky.rainbow-brackets-<version>.oiplugin
 
 - 私钥、token 只保存在密码管理器、本机凭据或 CI Secret 中，不进入 Git 历史。
 - 发布后建议在另一台电脑上用 `git clone` 和上述流程试跑一次，确认没有遗漏本机环境。
-- 如果以后想做到“任何电脑点一下按钮就发布”，可以再增加 GitHub Actions：把私钥放到 Actions Secret `OPENIDEA_KEY_B64`，由 workflow 执行构建、打包、验签和创建 Release；市场登记 PR 再使用单独的受限 token。这样签名私钥就不需要复制到每台电脑。
+- GitHub Actions 一键发布已经配置：签名私钥保存在 Actions Secret `OPENIDEA_KEY_B64`，市场登记使用的 token 保存在 `REGISTRY_TOKEN`。拥有仓库写权限的人都可以触发该工作流，请保护好 GitHub 账号并开启 2FA；如果怀疑密钥或 token 泄露，立即更换 publisher key/登记信息并更新对应 Secret。

@@ -76,6 +76,8 @@ python scripts/verify.py    # 用登记公钥验签并检查许可证声明
 
 签名私钥不随项目保存，需要单独备份，并通过 `OPENIDEA_KEY_FILE`、`OPENIDEA_KEY_B64` 或默认的 `~/.openidea/lucky.key` 提供。
 
+仓库同时配置了 GitHub Actions 一键发布：在 GitHub 的 **Actions → Publish to OpenIDEA Marketplace → Run workflow** 运行即可（支持 `dry_run` 试跑），详见 [PUBLISHING.md](PUBLISHING.md)。
+
 ## 文件
 
 - `plugin.toml`：插件清单（id `lucky.rainbow-brackets`，贡献 `syntax-decorations` provider 与 `editor.read` 权限）

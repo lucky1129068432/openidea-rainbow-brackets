@@ -1,0 +1,134 @@
+name: Publish to OpenIDEA Marketplace
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (must match plugin.toml; leave empty to read plugin.toml)"
+        required: false
+        default: ""
+      overwrite:
+        description: "Replace an existing release asset and registry entry for the same version"
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: "Build, sign, and verify only; do not create a release or registry PR"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-to-market
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Add wasm target
+        run: rustup target add wasm32-wasip2
+
+      - name: Test and build plugin
+        run: |
+          set -euo pipefail
+          cargo test
+          cargo build --release --target wasm32-wasip2
+          mkdir -p dist
+          cp target/wasm32-wasip2/release/openidea_rainbow_brackets.wasm dist/plugin.wasm
+
+      - name: Install packaging dependencies
+        run: python -m pip install -r scripts/requirements.txt
+
+      - name: Resolve version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          import tomllib
+          from pathlib import Path
+
+          manifest = tomllib.loads(Path("plugin.toml").read_text(encoding="utf-8"))
+          version = manifest["version"]
+          requested = os.environ.get("INPUT_VERSION", "").strip()
+          if requested and requested != version:
+              raise SystemExit(
+                  f"Input version {requested!r} does not match plugin.toml version {version!r}"
+              )
+          print(f"version={version}")
+          print(f"tag=v{version}")
+          PY
+
+      - name: Package, sign, and verify
+        id: package
+        env:
+          OPENIDEA_KEY_B64: ${{ secrets.OPENIDEA_KEY_B64 }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python scripts/package.py | tee package.log
+          python scripts/verify.py
+          sha256="$(sed -n 's/^sha256: //p' package.log | tail -n 1)"
+          test -n "$sha256"
+          {
+            echo "sha256=$sha256"
+            echo "asset=dist/lucky.rainbow-brackets-${VERSION}.oiplugin"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Dry-run summary
+        if: ${{ inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+        run: |
+          {
+            echo "### Publish dry run"
+            echo ""
+            echo "- Version: \`${VERSION}\`"
+            echo "- Package SHA-256: \`${SHA256}\`"
+            echo "- No Release or registry PR was created (dry_run=true)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish GitHub Release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ASSET: ${{ steps.package.outputs.asset }}
+          OVERWRITE: ${{ inputs.overwrite }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$OVERWRITE" != "true" ]; then
+              echo "Release $TAG already exists; bump plugin.toml version or enable overwrite." >&2
+              exit 1
+            fi
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" --title "Rainbow Brackets v$VERSION" --notes "OpenIDEA Rainbow Brackets v$VERSION"
+          fi
+
+      - name: Update registry and open PR
+        if: ${{ !inputs.dry_run }}
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PKG_SHA256: ${{ steps.package.outputs.sha256 }}
+          OVERWRITE: ${{ inputs.overwrite }}
+        run: python scripts/update_registry.py
