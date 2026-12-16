@@ -17,5 +17,8 @@ kinds = ["syntax-decorations"]
 languages = ["*"]
 
 [contributes.settings]
-title = "Rainbow Brackets"
+# OpenIDEA's built-in zh-CN catalogue translates the exact title "Rainbow Brackets"
+# into "彩虹括号"; a trailing zero-width space keeps the visible title unchanged
+# while bypassing that built-in translation.
+title = "Rainbow Brackets\u200B"
 schema = "settings.schema.json"
