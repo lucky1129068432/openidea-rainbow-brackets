@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- Live matching-pair highlights and hover details now cover generic angle brackets and HTML/JSX/XML tags. Hovering a tag delimiter, tag name, or attribute appends the tag name, opening/closing/self-closing role, and matching tag location below any language-server hover; live highlights mark the complete paired tag ranges.
+- Syntax pairing for live highlights, hover, static coloring, and syntax-confirmed hints now accumulates visible ranges already seen for the same document version in a bounded cache, improving long-range pairing and color stability while scrolling. The cache clears when the document version changes.
+- A bracket-type coloring mode that assigns one color to each kind of bracket, and a configurable line color stride for line-based coloring.
+- Custom palettes with 1–32 separate dark- and light-theme hex colors. Invalid entries or mismatched list lengths fall back to the Classic palette.
+- Per-feature language exclusions for live highlights, hover, and inlay hints, plus minimum/maximum depth and syntax-confirmed-only options for depth hints.
+- Optional closing-bracket hints such as `← L12` that identify the matching opening bracket's line. These hints use syntax-confirmed pairs only.
+- Markdown fenced code blocks are exposed through the `injections` provider so common embedded languages keep bracket coloring, matching highlights, and hover details.
+- Bracket and tag hover details are now enabled by default and can still be disabled from the Editor hints settings page.
+- Settings are organized into Appearance, Editor hints, and Language rules pages, with dedicated commands, an editor context-menu entry, and a localized status-bar menu.
+- Hover text, inlay-hint tooltips, and the status-bar menu follow the OpenIDEA IDE language and render in Chinese or English automatically.
+
 ## 0.2.0
 
 ### Added

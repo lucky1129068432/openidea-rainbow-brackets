@@ -1,0 +1,28 @@
+{
+  "properties": {
+    "disabledLanguages": {
+      "type": "string",
+      "title": "Disabled languages",
+      "description": "Comma-separated editor language IDs where all Rainbow Brackets features are disabled (for example: json, yaml, markdown, plaintext). Use * to disable everywhere. IDs are case-insensitive; leave empty to enable everywhere.",
+      "default": ""
+    },
+    "disabledHighlightLanguages": {
+      "type": "string",
+      "title": "Disable live pair highlights in languages",
+      "description": "Comma-separated editor language IDs where the live matching-pair highlight is disabled while coloring can remain enabled. Use * to disable in every language.",
+      "default": ""
+    },
+    "disabledHoverLanguages": {
+      "type": "string",
+      "title": "Disable bracket hover in languages",
+      "description": "Comma-separated editor language IDs where bracket hover popups are disabled while coloring can remain enabled. Use * to disable in every language.",
+      "default": ""
+    },
+    "disabledDepthHintLanguages": {
+      "type": "string",
+      "title": "Disable inlay hints in languages",
+      "description": "Comma-separated editor language IDs where depth and closing-bracket hints are disabled while coloring can remain enabled. Use * to disable in every language.",
+      "default": ""
+    }
+  }
+}

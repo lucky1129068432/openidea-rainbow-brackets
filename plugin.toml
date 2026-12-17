@@ -1,7 +1,7 @@
 id = "lucky.rainbow-brackets"
 name = "Rainbow Brackets"
-version = "0.2.0"
-description = "Colors matching brackets in OpenIDEA editors with 12 theme-aware colors."
+version = "0.3.0"
+description = "Colors matching brackets in OpenIDEA editors with theme-aware palettes."
 icon = "icon.svg"
 description-file = "OVERVIEW.md"
 change-notes-file = "CHANGELOG.md"
@@ -16,9 +16,29 @@ required = ["editor.read"]
 kinds = ["syntax-decorations", "document-highlights", "hover", "inlay-hints"]
 languages = ["*"]
 
+[[contributes.providers]]
+kinds = ["injections"]
+languages = ["markdown"]
+
 [[contributes.commands]]
 id = "open-settings"
 title = "Rainbow Brackets: Open Settings"
+
+[[contributes.commands]]
+id = "open-appearance-settings"
+title = "Rainbow Brackets: Open Appearance Settings"
+
+[[contributes.commands]]
+id = "open-hint-settings"
+title = "Rainbow Brackets: Open Editor Hints Settings"
+
+[[contributes.commands]]
+id = "open-language-settings"
+title = "Rainbow Brackets: Open Language Rules Settings"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "open-settings"
 
 [[contributes.statusBar]]
 id = "rainbow-brackets-open-settings"
@@ -31,4 +51,18 @@ command = "open-settings"
 # into "彩虹括号"; a trailing zero-width space keeps the visible title unchanged
 # while bypassing that built-in translation.
 title = "Rainbow Brackets\u200B"
+
+[[contributes.settings.pages]]
+id = "appearance"
+title = "Appearance"
 schema = "settings.schema.json"
+
+[[contributes.settings.pages]]
+id = "hints"
+title = "Editor hints"
+schema = "settings.hints.schema.json"
+
+[[contributes.settings.pages]]
+id = "languages"
+title = "Language rules"
+schema = "settings.languages.schema.json"

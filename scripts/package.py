@@ -44,7 +44,7 @@ def discover_digest_files(root: Path, manifest: dict) -> list[str]:
 
     This mirrors the OpenIDEA host's package_files set for this plugin:
     the compiled Wasm, the description/change-notes markdown and their
-    localized siblings, icon files, the settings schema, files under locales/,
+    localized siblings, icon files, the settings schemas, files under locales/,
     and plugin.toml itself.
     README.md and LICENSE are stored in the archive but are not part of
     the digest.
@@ -85,8 +85,15 @@ def discover_digest_files(root: Path, manifest: dict) -> list[str]:
         files.add(Path(value).as_posix())
 
     settings = manifest.get("contributes", {}).get("settings", {})
-    schema = settings.get("schema")
-    if schema:
+    schemas: list[str] = []
+    if settings.get("schema"):
+        schemas.append(settings["schema"])
+    for page in settings.get("pages", []):
+        schema = page.get("schema")
+        if not schema:
+            fail("every settings page must declare a schema")
+        schemas.append(schema)
+    for schema in schemas:
         path = root / schema
         if not path.is_file():
             fail(f"missing settings schema file: {schema}")

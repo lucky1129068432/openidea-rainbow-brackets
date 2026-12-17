@@ -1,0 +1,46 @@
+{
+  "properties": {
+    "hoverInfo": {
+      "type": "boolean",
+      "title": "Show bracket and tag hover info",
+      "description": "When the pointer is on a bracket, HTML/JSX tag name, or tag delimiter, append the bracket or matching-tag details below any language-server hover. Disable this to keep hover popups focused on language-server information.",
+      "default": true
+    },
+    "depthHints": {
+      "type": "boolean",
+      "title": "Show nesting depth hints",
+      "description": "Show a small number after each opening bracket ((), [], {}) giving its nesting depth, where the outermost bracket is 1. These inline hints appear next to the editor's language-server inlay hints and update as the document changes.",
+      "default": false
+    },
+    "depthHintsMatchedOnly": {
+      "type": "boolean",
+      "title": "Show depth hints for syntax-matched pairs only",
+      "description": "When enabled, depth hints are shown only for pairs confirmed by the current syntax snapshot. This excludes brackets inside strings and comments, and requires a syntax snapshot for the current document version.",
+      "default": false
+    },
+    "depthHintMin": {
+      "type": "number",
+      "title": "Minimum depth hint level",
+      "description": "Hide depth hints below this nesting level. The outermost bracket has depth 1.",
+      "minimum": 1,
+      "maximum": 64,
+      "step": 1,
+      "default": 1
+    },
+    "depthHintMax": {
+      "type": "number",
+      "title": "Maximum depth hint level",
+      "description": "Hide depth hints above this nesting level. Use 0 for no upper limit.",
+      "minimum": 0,
+      "maximum": 64,
+      "step": 1,
+      "default": 0
+    },
+    "closingBracketHints": {
+      "type": "boolean",
+      "title": "Show matching opening line on closing brackets",
+      "description": "Show a compact label such as ← L12 after a closing bracket whose matching opening bracket is on line 12. Only syntax-confirmed pairs are shown.",
+      "default": false
+    }
+  }
+}

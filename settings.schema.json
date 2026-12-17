@@ -9,9 +9,17 @@
     "palette": {
       "type": "string",
       "title": "Color palette",
-      "description": "Choose the 12-color palette used to separate bracket pairs. Each color has a dark-theme and a light-theme variant, so colors stay readable in both themes.",
+      "description": "Choose the palette used to separate bracket pairs. Built-in palettes contain 12 colors; custom palettes can define their own list. Each color has a dark-theme and a light-theme variant, so colors stay readable in both themes.",
       "presentation": "radio",
-      "enum": ["classic", "pastel", "vivid", "solarized", "contrast", "colorblind"],
+      "enum": [
+        "classic",
+        "pastel",
+        "vivid",
+        "solarized",
+        "contrast",
+        "colorblind",
+        "custom"
+      ],
       "enumOptions": [
         {
           "value": "classic",
@@ -42,29 +50,64 @@
           "value": "colorblind",
           "label": "Colorblind-friendly",
           "description": "A palette based on the Okabe-Ito and Paul Tol colorblind-safe colors, using distinct hues and lightness so red/green differences are never the only cue."
+        },
+        {
+          "value": "custom",
+          "label": "Custom",
+          "description": "Uses the dark and light color lists below. Both lists must contain the same number of valid #rrggbb or #rrggbbaa colors; otherwise the Classic palette is used."
         }
       ],
       "default": "classic"
     },
+    "customDarkPalette": {
+      "type": "string",
+      "title": "Custom dark-theme colors",
+      "description": "Comma- or space-separated foreground colors for dark themes. Use 1–32 values in #rrggbb or #rrggbbaa form, in the same order as the light-theme list. Invalid or mismatched lists fall back to the Classic palette.",
+      "default": ""
+    },
+    "customLightPalette": {
+      "type": "string",
+      "title": "Custom light-theme colors",
+      "description": "Comma- or space-separated foreground colors for light themes. Use the same number of #rrggbb or #rrggbbaa values as the dark-theme list.",
+      "default": ""
+    },
     "algorithm": {
       "type": "string",
       "title": "Coloring mode",
-      "description": "Controls how colors are assigned across bracket pairs: Line spreads colors across a line so neighbors differ; Nesting depth gives brackets at the same nesting level the same color.",
+      "description": "Controls how colors are assigned across bracket pairs: Line spreads colors across a line so neighbors differ; Nesting depth gives brackets at the same nesting level the same color; Bracket type gives all brackets of the same kind one color.",
       "presentation": "radio",
-      "enum": ["line", "depth"],
+      "enum": [
+        "line",
+        "depth",
+        "type"
+      ],
       "enumOptions": [
         {
           "value": "line",
           "label": "Line",
-          "description": "Cycle through the palette for brackets on each line (7 palette steps per line). Open and close brackets of one pair share a color, while adjacent brackets on the same line get different colors. This is the recommended default."
+          "description": "Cycle through the palette for brackets on each line, advancing by the configured line color stride. Open and close brackets of one pair share a color, while adjacent brackets on the same line get different colors. This is the recommended default."
         },
         {
           "value": "depth",
           "label": "Nesting depth",
           "description": "Color brackets by their nesting level in the syntax tree: brackets at the same level share a color and each deeper level moves to the next palette color. Useful when you want nesting structure to be immediately visible, though multiple brackets on the same level will share a color."
+        },
+        {
+          "value": "type",
+          "label": "Bracket type",
+          "description": "Give every parenthesis one color, every square bracket another, and likewise for curly brackets, generic angle brackets, and HTML/JSX tags. Useful when distinguishing bracket kinds is more important than distinguishing nesting levels."
         }
       ],
       "default": "line"
+    },
+    "lineStride": {
+      "type": "number",
+      "title": "Line color stride",
+      "description": "How far the palette advances between consecutive lines in Line mode. Use a value from 1 to 64; 7 works well with the built-in 12-color palettes.",
+      "minimum": 1,
+      "maximum": 64,
+      "step": 1,
+      "default": 7
     },
     "tagPairs": {
       "type": "boolean",
@@ -83,24 +126,6 @@
       "title": "Color matched pairs only",
       "description": "When enabled, only brackets that have a matching partner are colored; unmatched brackets keep the editor's default color. When disabled, every recognized bracket is colored by its position.",
       "default": false
-    },
-    "hoverInfo": {
-      "type": "boolean",
-      "title": "Show bracket hover info",
-      "description": "When the pointer is on a bracket, show a hover popup with the bracket type, the matching bracket's line and column, and this pair's nesting depth. Disable this to keep hover popups focused on language-server information.",
-      "default": false
-    },
-    "depthHints": {
-      "type": "boolean",
-      "title": "Show nesting depth hints",
-      "description": "Show a small number after each opening bracket ((), [], {}) giving its nesting depth, where the outermost bracket is 1. These inline hints appear next to the editor's language-server inlay hints and update as the document changes.",
-      "default": false
-    },
-    "disabledLanguages": {
-      "type": "string",
-      "title": "Disabled languages",
-      "description": "Comma-separated editor language IDs where all Rainbow Brackets features are disabled (for example: json, yaml, markdown, plaintext). Use * to disable everywhere. IDs are case-insensitive; leave empty to enable everywhere.",
-      "default": ""
     }
   }
 }
