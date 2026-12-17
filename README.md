@@ -1,14 +1,16 @@
 # Rainbow Brackets for OpenIDEA
 
+**简体中文** | [English](README.en.md)
+
 按配对给圆括号 `()`、方括号 `[]`、花括号 `{}`、泛型尖括号 `<>` 以及标签分隔符 `<` `>` `</` `/>` 着色的 OpenIDEA 插件，使用 OpenIDEA 的 `syntax-decorations` 扩展点（插件 API 1.20 引入），并通过 `document-highlights` 在光标旁高亮当前匹配括号对或标签对，通过 `hover` 显示括号及配对详情，通过 `inlay-hints` 显示嵌套层级数字和结束括号对应的起始行。插件提供 6 套可切换的 12 色内置调色板（经典、柔彩、鲜艳、Solarized、高对比、色弱友好）以及自定义深浅主题颜色列表，每种颜色分别提供深色/浅色主题色值，由宿主随主题自动切换；设置页还可以切换按行、按嵌套深度或按括号类型着色，并单独配置文件类型、悬停、提示和按语言禁用。
 
 ## 效果
 
-- **分页设置**：插件设置分为“外观”“编辑器提示”“语言规则”三页。可以选择 6 套内置调色板或自定义深色/浅色 hex 颜色列表，切换按行、按嵌套深度或按括号类型着色，调整行偏移量，并单独控制各类着色、悬停和内嵌提示。`disabledLanguages` 可关闭某种语言的全部功能；`disabledHighlightLanguages`、`disabledHoverLanguages`、`disabledDepthHintLanguages` 可以分别关闭某项功能。
+- **分页设置**：插件设置分为“外观”“编辑器提示”“语言规则”三页。可以选择是否显示状态栏入口、6 套内置调色板或自定义深色/浅色 hex 颜色列表，切换按行、按嵌套深度或按括号类型着色，调整行偏移量，并单独控制各类着色、悬停和内嵌提示。`disabledLanguages` 可关闭某种语言的全部功能；`disabledHighlightLanguages`、`disabledHoverLanguages`、`disabledDepthHintLanguages` 可以分别关闭某项功能。
 - **光标处匹配括号对高亮**：光标位于 `()`、`[]`、`{}`、泛型 `<>` 或 HTML/JSX/XML 标签分隔符旁边时，插件使用当前文档版本语法树快照中的节点匹配当前括号或标签，并让编辑器高亮配对范围；HTML/JSX 标签会高亮对应的完整开始/结束标签，自闭合标签会高亮自身。支持嵌套，未配对或类型不匹配时不显示；字符串、注释和比较运算符不会被误判。语法快照尚未就绪时不会回退到原始文本匹配。
 - **括号与标签悬停提示**：鼠标指针停在 `()[]{}`、泛型 `<>`、HTML/JSX 标签名或标签分隔符上时，插件会在语言服务器悬停内容下方追加类型、匹配对象位置以及括号对的嵌套层级；标签会显示标签名、开始/结束/自闭合角色和匹配标签位置。默认开启，可在设置页关闭 `hoverInfo`。
 - **嵌套层级与结束括号提示**：可在每个开始括号 `()`、`[]`、`{}` 后显示嵌套层级数字，并限制显示的最小/最大层级；开启“仅语法配对”后只显示语法快照确认配对的括号。还可开启结束括号提示，在 `)`、`]`、`}` 后显示类似 `← L12` 的标签，指出匹配开始括号所在行。后两项相关开关默认关闭。
-- **快速打开设置**：命令面板提供全部设置和三个分页入口，编辑器右键菜单可以直接打开设置；点击状态栏 Rainbow Brackets 入口会弹出“外观 / 编辑器提示 / 语言规则 / 全部设置”菜单。
+- **快速打开设置**：命令面板提供全部设置和三个分页入口，编辑器右键菜单可以直接打开设置；状态栏 Rainbow Brackets 入口会弹出“外观 / 编辑器提示 / 语言规则 / 全部设置”菜单，也可以在“外观”页关闭该入口。
 - 同一对括号始终同色；相邻的括号对使用不同颜色。按行模式按配置的行偏移量在行与行之间循环配色；嵌套深度模式按语法树层级着色；括号类型模式让每种括号使用固定颜色。
 - 只依赖编辑器已有的语法树快照（`path / language / version / ranges / nodes`），不读取文件内容，也不需要额外权限（只需要 `editor.read`）。
 - 覆盖所有能提供括号语法节点的语言（`languages = ["*"]`）：JavaScript/TypeScript/JSX/TSX、Python、CSS/SCSS/LESS/Sass、HTML/XML/Vue、Java、JSON、YAML、Go、Rust、C/C++、PHP、SQL、WebAssembly 等。高亮和悬停会在同一文档版本内累计已经见过的可见范围，长括号对在滚动过程中更容易保持可配对。
@@ -101,7 +103,8 @@ python scripts/verify.py    # 用登记公钥验签并检查许可证声明
 
 - `plugin.toml`：插件清单（id `lucky.rainbow-brackets`，贡献 `syntax-decorations`、`document-highlights`、`hover`、`inlay-hints`、`injections` provider，设置分页命令、编辑器右键菜单、状态栏入口、三个设置页与 `editor.read` 权限）
 - `settings.schema.json`、`settings.hints.schema.json`、`settings.languages.schema.json`：外观、编辑器提示和语言规则三个设置页定义
-- `src/lib.rs`：插件实现和单元测试
+- `src/lib.rs`：插件实现
+- `README.md`、`README.en.md`：默认中文说明和英文说明
 - `vendor/openidea-plugin/`：OpenIDEA Rust 插件 SDK v0.1.60
 - `locales/zh-CN.json`：中文翻译（设置文案、命令标题与状态栏提示）
 - `scripts/`：构建、打包签名和验签脚本

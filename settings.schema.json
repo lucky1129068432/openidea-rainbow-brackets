@@ -6,6 +6,12 @@
       "description": "Turn the extension on or off. When enabled, matching brackets are colored by the selected palette and mode; when disabled, brackets use the editor's normal theme colors.",
       "default": true
     },
+    "showStatusBar": {
+      "type": "boolean",
+      "title": "Show status bar shortcut",
+      "description": "Show the Rainbow Brackets entry in the status bar. The command palette and editor context menu remain available when hidden.",
+      "default": true
+    },
     "palette": {
       "type": "string",
       "title": "Color palette",

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.1
+
+### Added
+
+- Added an Appearance setting to show or hide the Rainbow Brackets status-bar shortcut.
+
+### Fixed
+
+- Hiding the status-bar shortcut now overrides the manifest-declared item with an empty runtime item, so the shortcut actually disappears.
+
+### Changed
+
+- `README.md` is now the default Chinese documentation, with a language switcher to the complete English `README.en.md`.
+
 ## 0.3.0
 
 ### Added

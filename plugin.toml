@@ -1,6 +1,6 @@
 id = "lucky.rainbow-brackets"
 name = "Rainbow Brackets"
-version = "0.3.0"
+version = "0.3.1"
 description = "Colors matching brackets in OpenIDEA editors with theme-aware palettes."
 icon = "icon.svg"
 description-file = "OVERVIEW.md"

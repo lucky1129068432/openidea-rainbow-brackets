@@ -65,5 +65,7 @@
   "Rainbow Brackets: Open Language Rules Settings": "Rainbow Brackets：打开语言规则设置",
   "Appearance": "外观",
   "Editor hints": "编辑器提示",
-  "Language rules": "语言规则"
+  "Language rules": "语言规则",
+  "Show status bar shortcut": "显示状态栏快捷入口",
+  "Show the Rainbow Brackets entry in the status bar. The command palette and editor context menu remain available when hidden.": "在状态栏显示 Rainbow Brackets 入口。隐藏后仍可通过命令面板和编辑器右键菜单使用。"
 }

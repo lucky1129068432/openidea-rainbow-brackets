@@ -14,7 +14,7 @@ Rainbow Brackets colors matching pairs of brackets in the OpenIDEA editor so nes
 - **More stable long-range pairing and colors.** Highlights, hover, static coloring, and syntax-confirmed hints accumulate visible ranges already seen for the same document version in a bounded cache that clears when the version changes.
 - **Automatic localization.** Hover text, inlay-hint tooltips, and the status-bar menu follow the OpenIDEA IDE language and render in Chinese or English automatically.
 - **Fast on large files.** Text-based depth hints use one incremental pass that stops at the end of the visible range, and syntax pairing and hint output are bounded.
-- **Quick settings access.** Use the `Rainbow Brackets: Open Settings` command or click the Rainbow Brackets status-bar entry to open the settings page.
+- **Quick settings access.** Open settings from the command palette, the editor context menu, or the optional Rainbow Brackets status-bar entry.
 - **Broad language coverage.** JavaScript/TypeScript/JSX/TSX, Python, CSS/SCSS/LESS/Sass, HTML/XML/Vue, Java, JSON, YAML, Go, Rust, C/C++, PHP, SQL, WebAssembly, and other languages whose editor parser provides bracket nodes.
 - **Markdown code blocks.** Markdown fenced code blocks are exposed as embedded languages, so common code blocks keep bracket coloring, highlights, and hover details.
 - **Works out of the box.** Open a supported file and coloring is applied automatically; the settings page is optional.

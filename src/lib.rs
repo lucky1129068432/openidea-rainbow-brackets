@@ -324,6 +324,7 @@ fn bounded_usize_setting(value: Option<f64>, default: usize, min: usize, max: us
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub enabled: bool,
+    pub show_status_bar: bool,
     pub palette: PaletteId,
     pub custom_dark_palette: Vec<String>,
     pub custom_light_palette: Vec<String>,
@@ -348,6 +349,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: true,
+            show_status_bar: true,
             palette: PaletteId::Classic,
             custom_dark_palette: Vec::new(),
             custom_light_palette: Vec::new(),
@@ -377,6 +379,9 @@ impl Settings {
         let mut settings = Self::default();
         if let Some(value) = host::setting_bool("enabled") {
             settings.enabled = value;
+        }
+        if let Some(value) = host::setting_bool("showStatusBar") {
+            settings.show_status_bar = value;
         }
         if let Some(value) = host::setting_string("palette") {
             settings.palette = PaletteId::from_key(&value);
@@ -835,6 +840,7 @@ pub struct RainbowBrackets {
     syntax: HashMap<(String, String), SyntaxSnapshot>,
     syntax_serial: u64,
     ui_language: Option<UiLanguage>,
+    status_bar_visible: Option<bool>,
 }
 
 fn status_bar_item(language: UiLanguage) -> StatusItem {
@@ -861,22 +867,36 @@ fn matching_snapshot<'a>(
 }
 
 impl RainbowBrackets {
-    fn sync_status_menu_language(&mut self, language: UiLanguage) -> Result<(), Error> {
-        if self.ui_language == Some(language) {
+    fn sync_status_bar(&mut self, language: UiLanguage, visible: bool) -> Result<(), Error> {
+        if self.ui_language == Some(language) && self.status_bar_visible == Some(visible) {
             return Ok(());
         }
-        host::set_status_item_menu(
-            STATUS_BAR_ITEM,
-            &status_bar_item(language),
-            &status_menu_entries(language),
-        )?;
+        if visible {
+            host::set_status_item_menu(
+                STATUS_BAR_ITEM,
+                &status_bar_item(language),
+                &status_menu_entries(language),
+            )?;
+        } else {
+            // The manifest-declared item is shown again when no runtime item
+            // exists, so override it with an empty item to hide it.
+            host::set_status_item(
+                STATUS_BAR_ITEM,
+                &StatusItem {
+                    text: String::new(),
+                    tooltip: None,
+                    command: None,
+                },
+            );
+        }
         self.ui_language = Some(language);
+        self.status_bar_visible = Some(visible);
         Ok(())
     }
 
-    fn sync_current_status_menu(&mut self) -> UiLanguage {
+    fn sync_current_status_bar(&mut self, visible: bool) -> UiLanguage {
         let language = UiLanguage::current();
-        let _ = self.sync_status_menu_language(language);
+        let _ = self.sync_status_bar(language, visible);
         language
     }
 
@@ -1055,7 +1075,8 @@ impl RainbowBrackets {
 
 impl Plugin for RainbowBrackets {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
-        self.sync_status_menu_language(UiLanguage::current())
+        let settings = Settings::from_host();
+        self.sync_status_bar(UiLanguage::current(), settings.show_status_bar)
     }
 
     fn run_command(
@@ -1089,7 +1110,7 @@ impl Plugin for RainbowBrackets {
 impl SyntaxDecorations for RainbowBrackets {
     fn syntax_decorations(&mut self, request: &SyntaxDecorationRequest) -> Vec<SyntaxMark> {
         let settings = Settings::from_host();
-        self.sync_current_status_menu();
+        self.sync_current_status_bar(settings.show_status_bar);
         self.record_syntax_snapshot(request);
         let snapshot = self
             .syntax
@@ -1105,7 +1126,7 @@ impl SyntaxDecorations for RainbowBrackets {
 impl LanguageFeatures for RainbowBrackets {
     fn document_highlights(&mut self, doc: &Document, at: Position) -> Vec<Highlight> {
         let settings = Settings::from_host();
-        self.sync_current_status_menu();
+        self.sync_current_status_bar(settings.show_status_bar);
         self.document_highlights_with_settings(doc, at, &settings)
     }
 }
@@ -1113,7 +1134,7 @@ impl LanguageFeatures for RainbowBrackets {
 impl Injections for RainbowBrackets {
     fn injections(&mut self, doc: &Document) -> Vec<Injection> {
         let settings = Settings::from_host();
-        self.sync_current_status_menu();
+        self.sync_current_status_bar(settings.show_status_bar);
         if !settings.enabled || settings.language_disabled(&doc.language) {
             return Vec::new();
         }
@@ -1126,7 +1147,7 @@ impl Injections for RainbowBrackets {
 impl HoverProvider for RainbowBrackets {
     fn hover(&mut self, doc: &Document, at: Position) -> Option<Hover> {
         let settings = Settings::from_host();
-        let language = self.sync_current_status_menu();
+        let language = self.sync_current_status_bar(settings.show_status_bar);
         self.hover_with_settings_for(doc, at, &settings, language)
     }
 }
@@ -1134,7 +1155,7 @@ impl HoverProvider for RainbowBrackets {
 impl InlayHints for RainbowBrackets {
     fn inlay_hints(&mut self, doc: &Document, range: Range) -> Vec<InlayHint> {
         let settings = Settings::from_host();
-        let language = self.sync_current_status_menu();
+        let language = self.sync_current_status_bar(settings.show_status_bar);
         if !settings.enabled
             || !(settings.depth_hints || settings.closing_bracket_hints)
             || settings.depth_hints_disabled(&doc.language)
