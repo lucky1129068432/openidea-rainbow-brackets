@@ -1,20 +1,20 @@
-Rainbow Brackets colors matching pairs of brackets in the OpenIDEA editor so nested code structure is easier to read at a glance.
+彩虹括号为 OpenIDEA 编辑器中的配对括号着色，让嵌套的代码结构一目了然。
 
-## Features
+## 功能特性
 
-- **Matching pairs share a color.** Parentheses `()`, brackets `[]`, braces `{}`, generic angle brackets `<>`, and HTML/XML/JSX tag delimiters (`<`, `>`, `</`, `/>`) are matched using the syntax tree.
-- **Theme-aware colors.** Six built-in 12-color palettes provide separate dark- and light-theme values, and custom palettes can define 1–32 colors with matching dark and light hex lists.
-- **Neighbouring pairs stand out.** Pairing follows the syntax tree, and HTML/JSX opening and closing tags of the same element can share one color across the complete tags.
-- **Configurable coloring.** Choose a built-in or custom palette, color by line, nesting depth, or bracket type, adjust the line stride, and toggle individual rules.
-- **Paged settings and quick entry points.** Settings are split into Appearance, Editor hints, and Language rules pages; the command palette, editor context menu, and status-bar menu open the relevant page directly.
-- **Highlight the bracket or tag at the caret.** Next to `()[]{}`, generic `<>`, or an HTML/JSX/XML tag delimiter, the editor highlights the matching brackets or complete tag pair from the syntax-tree snapshot; strings, comments, and comparison operators are ignored.
-- **Bracket and tag hover details.** Enabled by default; hover popups show the bracket type, matching location, and nesting depth, or the tag name, opening/closing/self-closing role, and matching tag location.
-- **Depth and closing-bracket hints (off by default).** Show nesting depth after opening brackets, optionally limit the depth range or require syntax-confirmed pairing, and show a label such as `← L12` after a closing bracket to identify its opening line.
-- **Fine-grained language controls.** `disabledLanguages` turns all features off for a language, while separate settings disable live highlights, hover, or inlay hints; every list supports `*`.
-- **More stable long-range pairing and colors.** Highlights, hover, static coloring, and syntax-confirmed hints accumulate visible ranges already seen for the same document version in a bounded cache that clears when the version changes.
-- **Automatic localization.** Hover text, inlay-hint tooltips, and the status-bar menu follow the OpenIDEA IDE language and render in Chinese or English automatically.
-- **Fast on large files.** Text-based depth hints use one incremental pass that stops at the end of the visible range, and syntax pairing and hint output are bounded.
-- **Quick settings access.** Open settings from the command palette, the editor context menu, or the optional Rainbow Brackets status-bar entry.
-- **Broad language coverage.** JavaScript/TypeScript/JSX/TSX, Python, CSS/SCSS/LESS/Sass, HTML/XML/Vue, Java, JSON, YAML, Go, Rust, C/C++, PHP, SQL, WebAssembly, and other languages whose editor parser provides bracket nodes.
-- **Markdown code blocks.** Markdown fenced code blocks are exposed as embedded languages, so common code blocks keep bracket coloring, highlights, and hover details.
-- **Works out of the box.** Open a supported file and coloring is applied automatically; the settings page is optional.
+- **配对括号同色。** 圆括号 `()`、方括号 `[]`、花括号 `{}`、泛型尖括号 `<>`，以及 HTML/XML/JSX 标签分隔符（`<`、`>`、`</`、`/>`）都会借助语法树进行配对并着色。
+- **主题自适应配色。** 6 套 12 色内置调色板分别提供深色和浅色主题色值，也可用数量相同的深色/浅色 hex 列表定义 1–32 色自定义调色板。
+- **相邻括号对颜色不同。** 配对基于语法树，HTML/JSX 中同一元素的开始标签和结束标签可以用同一种颜色完整着色。
+- **可配置着色。** 可选择内置或自定义调色板，按行、按嵌套深度或按括号类型着色，调整按行偏移，并单独开关各项规则。
+- **分页设置与快捷入口。** 设置拆分为“外观”“编辑器提示”“语言规则”三页；命令面板、编辑器右键菜单和状态栏菜单都可以直接打开对应页面。
+- **光标所在括号或标签高亮。** 光标位于 `()[]{}`、泛型 `<>` 或 HTML/JSX/XML 标签分隔符旁边时，编辑器使用语法树快照高亮匹配括号或完整标签；字符串、注释和比较运算符不会被误判。
+- **括号与标签悬停提示。** 默认开启；悬停时显示括号类型、匹配位置和嵌套层级，或显示标签名、开始/结束/自闭合角色和匹配标签位置。
+- **层级与结束括号提示（默认关闭）。** 可显示开始括号的嵌套层级，并限制显示范围或要求语法确认配对；还可显示类似 `← L12` 的结束括号提示，指出匹配开始括号所在行。
+- **按语言精细控制。** `disabledLanguages` 可关闭某种语言的全部功能，另外可以分别关闭实时高亮、悬停或内嵌提示；所有语言 ID 都支持 `*`。
+- **长距离配对与颜色更稳定。** 高亮、悬停、静态着色和语法确认提示会在同一文档版本内累计已经见过的可见范围，并对缓存设置上限；文档版本变化时自动清空。
+- **自动本地化编辑器提示。** 编辑器内的悬停、内嵌提示和状态栏菜单会跟随 OpenIDEA 的 IDE 语言自动显示中文或英文；插件概览和插件市场简介固定显示中文。
+- **大文件更流畅。** 文本层级提示采用单遍增量扫描并在可见范围终点停止，语法配对和提示结果都有数量上限。
+- **快速打开设置。** 可通过命令、编辑器右键菜单或可开关的状态栏 Rainbow Brackets 入口打开插件设置页。
+- **覆盖多种语言。** 支持 JavaScript/TypeScript/JSX/TSX、Python、CSS/SCSS/LESS/Sass、HTML/XML/Vue、Java、JSON、YAML、Go、Rust、C/C++、PHP、SQL、WebAssembly，以及其他编辑器解析器提供括号语法节点的语言。
+- **Markdown 代码块。** Markdown 围栏代码块会标记为对应的嵌入语言，常见语言的代码块也可以继续使用括号着色、高亮和悬停。
+- **开箱即用。** 打开支持的文件后自动生效，设置页为可选项。

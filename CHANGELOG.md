@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+### Changed
+
+- The plugin description, overview, marketplace summary, and plugin-list hover text now always appear in Chinese, including in the English UI. In-editor hover details, inlay hints, and status-bar menus continue to follow the IDE language.
+
 ## 0.3.1
 
 ### Added

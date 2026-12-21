@@ -1,5 +1,4 @@
 {
-  "Colors matching brackets in OpenIDEA editors with theme-aware palettes.": "在 OpenIDEA 编辑器中用自适应主题的调色板为配对括号着色。",
   "Enable Rainbow Brackets": "启用彩虹括号",
   "Turn the extension on or off. When enabled, matching brackets are colored by the selected palette and mode; when disabled, brackets use the editor's normal theme colors.": "开启或关闭本插件。开启后会按所选配色和模式为匹配的括号着色；关闭后括号恢复编辑器默认颜色。",
   "Color palette": "配色方案",

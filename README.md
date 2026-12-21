@@ -15,7 +15,7 @@
 - 只依赖编辑器已有的语法树快照（`path / language / version / ranges / nodes`），不读取文件内容，也不需要额外权限（只需要 `editor.read`）。
 - 覆盖所有能提供括号语法节点的语言（`languages = ["*"]`）：JavaScript/TypeScript/JSX/TSX、Python、CSS/SCSS/LESS/Sass、HTML/XML/Vue、Java、JSON、YAML、Go、Rust、C/C++、PHP、SQL、WebAssembly 等。高亮和悬停会在同一文档版本内累计已经见过的可见范围，长括号对在滚动过程中更容易保持可配对。
 - Markdown 围栏代码块会通过 `injections` 提供者标记为嵌入语言；识别出 JavaScript、TypeScript、Python、HTML、CSS、JSON、YAML、Rust、C/C++、Go、Java、PHP、SQL 等常见语言后，代码块内的括号会继续使用同一套着色、高亮和悬停功能。
-- 悬停、标签提示、层级/结束括号提示和状态栏菜单通过 `host::locale()` 读取 OpenIDEA 的界面语言，由 IDE 自动在中文和英文之间切换；状态栏菜单会在语言变化后的下一次插件回调时同步更新。
+- 编辑器内的悬停、标签提示、层级/结束括号提示和状态栏菜单通过 `host::locale()` 读取 OpenIDEA 的界面语言，由 IDE 自动在中文和英文之间切换；状态栏菜单会在语言变化后的下一次插件回调时同步更新。插件概览、插件市场简介和插件列表悬停说明固定显示中文，英文界面下也显示中文。
 - 对于使用 Lezer 语法树的语言：HTML/XML/Vue 的标签分隔符（`StartTag`、`StartCloseTag`、`EndTag`、`SelfCloseEndTag`）、JSX/TSX 的标签与 Fragment 分隔符，以及 TypeScript/Rust/C++ 的泛型尖括号（只在其父节点为 `TypeArgList`、`TypeParamList`、`TemplateArgumentList`、`TemplateParameterList` 等泛型容器时着色）也会着色；比较运算符的 `<` `>` 不着色。开启标签整体着色后，同一父元素下的开始/结束标签（含自闭合标签和 JSX Fragment）会用同一种颜色完整着色整个标签范围。
 
 ## 工作原理
