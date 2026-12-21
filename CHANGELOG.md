@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+### Fixed
+
+- Replaced the plugin icon's gradient elements with lower-case SVG elements so the marketplace's SVG sanitizer no longer produces a mismatched closing tag in the embedded icon.
+
 ## 0.3.2
 
 ### Added

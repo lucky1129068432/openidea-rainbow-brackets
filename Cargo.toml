@@ -1,6 +1,6 @@
 [package]
 name = "openidea-rainbow-brackets"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 description = "Rainbow Brackets for OpenIDEA editors, built on the syntax-decorations provider API"
 license = "MIT"

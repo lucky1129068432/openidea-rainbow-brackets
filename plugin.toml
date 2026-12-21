@@ -1,6 +1,6 @@
 id = "lucky.rainbow-brackets"
 name = "Rainbow Brackets"
-version = "0.3.2"
+version = "0.3.3"
 description = "在 OpenIDEA 编辑器中用自适应主题的调色板为配对括号着色。"
 icon = "icon.svg"
 description-file = "OVERVIEW.md"
