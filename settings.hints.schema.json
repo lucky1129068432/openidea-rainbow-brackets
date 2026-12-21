@@ -6,6 +6,35 @@
       "description": "When the pointer is on a bracket, HTML/JSX tag name, or tag delimiter, append the bracket or matching-tag details below any language-server hover. Disable this to keep hover popups focused on language-server information.",
       "default": true
     },
+    "scopeHighlight": {
+      "type": "string",
+      "title": "Highlight enclosing bracket pairs",
+      "description": "When the caret is not directly next to a bracket, highlight the syntax-confirmed pair containing it. Nearest highlights only the innermost pair; All keeps every outer pair visible; Direct match only leaves out scope highlighting. This requires a current syntax snapshot and never scans raw text.",
+      "presentation": "radio",
+      "enum": [
+        "nearest",
+        "all",
+        "off"
+      ],
+      "enumOptions": [
+        {
+          "value": "nearest",
+          "label": "Nearest pair",
+          "description": "Highlight the innermost syntax-confirmed bracket or tag pair that contains the caret. A directly matched bracket still takes priority."
+        },
+        {
+          "value": "all",
+          "label": "All enclosing pairs",
+          "description": "Highlight the directly matched pair and every known outer pair that contains the caret. This makes a deeply nested scope chain visible but can add more highlights."
+        },
+        {
+          "value": "off",
+          "label": "Direct match only",
+          "description": "Only highlight a pair when the caret is directly next to one of its brackets or tag delimiters."
+        }
+      ],
+      "default": "nearest"
+    },
     "depthHints": {
       "type": "boolean",
       "title": "Show nesting depth hints",
@@ -38,9 +67,47 @@
     },
     "closingBracketHints": {
       "type": "boolean",
-      "title": "Show matching opening line on closing brackets",
-      "description": "Show a compact label such as ← L12 after a closing bracket whose matching opening bracket is on line 12. Only syntax-confirmed pairs are shown.",
+      "title": "Show closing bracket and tag hints",
+      "description": "Show a compact label after a closing bracket or tag whose opener is confirmed by the current syntax snapshot. Generic angle brackets, HTML/JSX/XML tags, and the label format and minimum span configured below are included.",
       "default": false
+    },
+    "closingBracketHintStyle": {
+      "type": "string",
+      "title": "Closing hint label",
+      "description": "Choose how a closing hint identifies its opener. Opening line shows a line reference; Line and context adds a short source excerpt; Nesting depth places the same number at both ends of eligible syntax-confirmed pairs, which gives a text-only alternative to color matching.",
+      "presentation": "radio",
+      "enum": [
+        "line",
+        "context",
+        "depth"
+      ],
+      "enumOptions": [
+        {
+          "value": "line",
+          "label": "Opening line",
+          "description": "Show a compact line reference such as ← L12 after the closing delimiter."
+        },
+        {
+          "value": "context",
+          "label": "Line and context",
+          "description": "Show the opening line and a short, whitespace-collapsed excerpt such as ← L12 · match status {."
+        },
+        {
+          "value": "depth",
+          "label": "Nesting depth",
+          "description": "Show a marker such as ← 2 after the closing delimiter and the same number after the opening delimiter of eligible pairs. Opening depth hints at those positions are replaced so both ends stay synchronized for color-independent matching."
+        }
+      ],
+      "default": "line"
+    },
+    "closingBracketHintMinLines": {
+      "type": "number",
+      "title": "Minimum closing-hint line span",
+      "description": "Only show a closing hint when the closing delimiter starts at least this many lines after the opener. Use 0 to include pairs on the same line; use 1 or more to focus on multiline constructs.",
+      "minimum": 0,
+      "maximum": 999,
+      "step": 1,
+      "default": 0
     }
   }
 }

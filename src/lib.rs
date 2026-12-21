@@ -2,10 +2,11 @@
 //!
 //! The plugin implements the `syntax-decorations` provider: the IDE hands it a
 //! bounded syntax snapshot of the visible editor ranges and the plugin answers
-//! with foreground marks. It also implements `document-highlights` to mark the
-//! matching bracket or tag pair next to the caret, `hover` to describe the
-//! bracket or tag under the pointer, and `inlay-hints` to show nesting-depth
-//! numbers and matching opening lines. It exposes Markdown fenced code blocks
+//! with foreground marks. It also implements `document-highlights` to mark a
+//! directly matched pair or the syntax-confirmed pairs enclosing the caret,
+//! `hover` to describe the bracket or tag under the pointer, and `inlay-hints`
+//! to show nesting depths and configurable closing-bracket or tag hints. It
+//! exposes Markdown fenced code blocks
 //! through `injections`, and provides paged settings commands plus editor and
 //! status-bar menus.
 //!
@@ -158,6 +159,9 @@ pub const LINE_STRIDE: usize = 7;
 /// The host keeps at most this many marks per request.
 pub const MAX_MARKS: usize = 10_000;
 
+/// The host keeps at most this many document highlights per request.
+const MAX_DOCUMENT_HIGHLIGHTS: usize = 10_000;
+
 /// The host keeps at most this many inlay hints per request.
 pub const MAX_INLAY_HINTS: usize = 10_000;
 
@@ -292,6 +296,45 @@ impl Algorithm {
     }
 }
 
+/// Which enclosing syntax-confirmed pairs are highlighted when the caret is
+/// inside a bracket or tag pair rather than directly next to a delimiter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScopeHighlightMode {
+    Off,
+    #[default]
+    Nearest,
+    All,
+}
+
+impl ScopeHighlightMode {
+    pub fn from_key(value: &str) -> Self {
+        match value {
+            "off" => Self::Off,
+            "all" => Self::All,
+            _ => Self::Nearest,
+        }
+    }
+}
+
+/// How a closing bracket or tag hint identifies its matching opener.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClosingBracketHintStyle {
+    #[default]
+    Line,
+    Context,
+    Depth,
+}
+
+impl ClosingBracketHintStyle {
+    pub fn from_key(value: &str) -> Self {
+        match value {
+            "context" => Self::Context,
+            "depth" => Self::Depth,
+            _ => Self::Line,
+        }
+    }
+}
+
 fn parse_custom_palette(value: &str) -> Option<Vec<String>> {
     let colors: Vec<String> = value
         .split([',', ';', '\n', ' ', '\t', '\r'])
@@ -339,6 +382,9 @@ pub struct Settings {
     pub depth_hint_min: usize,
     pub depth_hint_max: usize,
     pub closing_bracket_hints: bool,
+    pub closing_bracket_hint_style: ClosingBracketHintStyle,
+    pub closing_bracket_hint_min_lines: usize,
+    pub scope_highlight: ScopeHighlightMode,
     pub disabled_languages: String,
     pub disabled_highlight_languages: String,
     pub disabled_hover_languages: String,
@@ -364,6 +410,9 @@ impl Default for Settings {
             depth_hint_min: 1,
             depth_hint_max: 0,
             closing_bracket_hints: false,
+            closing_bracket_hint_style: ClosingBracketHintStyle::Line,
+            closing_bracket_hint_min_lines: 0,
+            scope_highlight: ScopeHighlightMode::Nearest,
             disabled_languages: String::new(),
             disabled_highlight_languages: String::new(),
             disabled_hover_languages: String::new(),
@@ -428,6 +477,18 @@ impl Settings {
         }
         if let Some(value) = host::setting_bool("closingBracketHints") {
             settings.closing_bracket_hints = value;
+        }
+        if let Some(value) = host::setting_string("closingBracketHintStyle") {
+            settings.closing_bracket_hint_style = ClosingBracketHintStyle::from_key(&value);
+        }
+        settings.closing_bracket_hint_min_lines = bounded_usize_setting(
+            host::setting_number("closingBracketHintMinLines"),
+            0,
+            0,
+            999,
+        );
+        if let Some(value) = host::setting_string("scopeHighlight") {
+            settings.scope_highlight = ScopeHighlightMode::from_key(&value);
         }
         if let Some(value) = host::setting_string("disabledLanguages") {
             settings.disabled_languages = value;
@@ -822,6 +883,7 @@ struct SyntaxTagContainer {
     parent: Option<(String, Range)>,
 }
 
+#[derive(Clone)]
 struct SyntaxSnapshot {
     path: String,
     language: String,
@@ -969,50 +1031,36 @@ impl RainbowBrackets {
         else {
             return Vec::new();
         };
-        let Some(target_index) = syntax_bracket_near_caret(snapshot, &doc.text, at) else {
-            return Vec::new();
-        };
-        let target = &snapshot.brackets[target_index];
-        if target.kind == BracketKind::Angle && !settings.angle_brackets {
-            return Vec::new();
+        let direct = syntax_bracket_near_caret(snapshot, &doc.text, at).and_then(|target_index| {
+            direct_highlight_ranges(&mut self.cache, doc, snapshot, target_index, settings)
+        });
+        let mut ranges = direct.unwrap_or_default();
+
+        if settings.scope_highlight != ScopeHighlightMode::Off
+            && (settings.scope_highlight == ScopeHighlightMode::All || ranges.is_empty())
+        {
+            let enclosing = enclosing_pair_ranges(&mut self.cache, doc, snapshot, at, settings);
+            match settings.scope_highlight {
+                ScopeHighlightMode::Nearest => {
+                    if let Some(nearest) = enclosing.into_iter().next() {
+                        ranges.extend(nearest);
+                    }
+                }
+                ScopeHighlightMode::All => ranges.extend(enclosing.into_iter().flatten()),
+                ScopeHighlightMode::Off => {}
+            }
         }
-        if target.kind == BracketKind::Tag {
-            return matched_tag_ranges(snapshot, &doc.text, target_index)
-                .map(|ranges| {
-                    ranges
-                        .into_iter()
-                        .map(|range| Highlight {
-                            range,
-                            kind: "text".into(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-        }
-        let Some(target_offset) = text::offset(&doc.text, target.range.start) else {
-            return Vec::new();
-        };
-        let Some((open_index, close_index, _)) =
-            self.cache
-                .match_at(doc, snapshot, target_offset, target_index)
-        else {
-            return Vec::new();
-        };
-        let open = &snapshot.brackets[open_index];
-        let close = &snapshot.brackets[close_index];
-        if !bracket_range_matches(&doc.text, open) || !bracket_range_matches(&doc.text, close) {
-            return Vec::new();
-        }
-        vec![
-            Highlight {
-                range: open.range.clone(),
+
+        let mut seen = HashSet::new();
+        ranges
+            .into_iter()
+            .filter(|range| seen.insert(range_key(range)))
+            .map(|range| Highlight {
+                range,
                 kind: "text".into(),
-            },
-            Highlight {
-                range: close.range.clone(),
-                kind: "text".into(),
-            },
-        ]
+            })
+            .take(MAX_DOCUMENT_HIGHLIGHTS)
+            .collect()
     }
 
     fn hover_with_settings_for(
@@ -1674,9 +1722,9 @@ fn syntax_bracket_at_position(
     })
 }
 
-/// Remembers bracket-pair lookups for the most recently seen document version
-/// and syntax snapshot, so moving the caret inside the same bracket pair does
-/// not rescan the visible syntax tokens.
+/// Remembers pair lookups for the most recently seen document version and
+/// syntax snapshot, so caret movement does not rescan the visible syntax
+/// tokens for direct matches or enclosing scopes.
 #[derive(Default)]
 struct BracketCache {
     path: String,
@@ -1685,6 +1733,8 @@ struct BracketCache {
     text_len: usize,
     syntax_serial: u64,
     entries: HashMap<usize, Option<(usize, usize, usize)>>,
+    simple_pairs: Option<Vec<(usize, usize, usize)>>,
+    tag_pairs: Option<Vec<(usize, usize, usize)>>,
 }
 
 impl BracketCache {
@@ -1703,6 +1753,28 @@ impl BracketCache {
         self.text_len = doc.text.len();
         self.syntax_serial = syntax_serial;
         self.entries.clear();
+        self.simple_pairs = None;
+        self.tag_pairs = None;
+    }
+
+    fn simple_pairs(
+        &mut self,
+        doc: &Document,
+        snapshot: &SyntaxSnapshot,
+    ) -> &[(usize, usize, usize)] {
+        self.ensure(doc, snapshot.serial);
+        if self.simple_pairs.is_none() {
+            self.simple_pairs = Some(matched_simple_syntax_pairs(&snapshot.brackets, &doc.text));
+        }
+        self.simple_pairs.as_deref().unwrap_or(&[])
+    }
+
+    fn tag_pairs(&mut self, doc: &Document, snapshot: &SyntaxSnapshot) -> &[(usize, usize, usize)] {
+        self.ensure(doc, snapshot.serial);
+        if self.tag_pairs.is_none() {
+            self.tag_pairs = Some(matched_tag_pairs(snapshot, &doc.text));
+        }
+        self.tag_pairs.as_deref().unwrap_or(&[])
     }
 
     fn match_at(
@@ -1716,40 +1788,94 @@ impl BracketCache {
         if let Some(&cached) = self.entries.get(&offset) {
             return cached;
         }
-        let result = match_syntax_bracket(&snapshot.brackets, &doc.text, target_index);
+        let result = self
+            .simple_pairs(doc, snapshot)
+            .iter()
+            .copied()
+            .find(|&(open, close, _)| open == target_index || close == target_index);
         self.entries.insert(offset, result);
         result
     }
 }
 
-/// Finds the matching bracket for the target syntax-token index using a
-/// nesting-aware stack. The cache accumulates syntax tokens from visible
-/// ranges of the same document version, so a pair whose other half has not yet
-/// been seen stays unmatched and is not highlighted.
-fn match_syntax_bracket(
-    brackets: &[SyntaxBracket],
-    text: &str,
+fn direct_highlight_ranges(
+    cache: &mut BracketCache,
+    doc: &Document,
+    snapshot: &SyntaxSnapshot,
     target_index: usize,
-) -> Option<(usize, usize, usize)> {
-    let mut stack: Vec<usize> = Vec::new();
-    for (index, bracket) in brackets.iter().enumerate() {
-        if !bracket_range_matches(text, bracket) {
+    settings: &Settings,
+) -> Option<Vec<Range>> {
+    let target = snapshot.brackets.get(target_index)?;
+    if target.kind == BracketKind::Angle && !settings.angle_brackets {
+        return None;
+    }
+    if target.kind == BracketKind::Tag {
+        return matched_tag_ranges(snapshot, &doc.text, target_index);
+    }
+    let target_offset = text::offset(&doc.text, target.range.start)?;
+    let (open_index, close_index, _) =
+        cache.match_at(doc, snapshot, target_offset, target_index)?;
+    let open = &snapshot.brackets[open_index];
+    let close = &snapshot.brackets[close_index];
+    (bracket_range_matches(&doc.text, open) && bracket_range_matches(&doc.text, close))
+        .then(|| vec![open.range.clone(), close.range.clone()])
+}
+
+#[derive(Clone)]
+struct EnclosingPair {
+    open: Position,
+    close: Position,
+    ranges: Vec<Range>,
+}
+
+/// Returns syntax-confirmed pairs that contain `at`, innermost first. A pair
+/// is considered only when both of its endpoints are present in the current
+/// accumulated snapshot; the function never falls back to scanning raw text.
+fn enclosing_pair_ranges(
+    cache: &mut BracketCache,
+    doc: &Document,
+    snapshot: &SyntaxSnapshot,
+    at: Position,
+    settings: &Settings,
+) -> Vec<Vec<Range>> {
+    let mut pairs = Vec::new();
+
+    for &(open_index, close_index, _) in cache.simple_pairs(doc, snapshot) {
+        let open = &snapshot.brackets[open_index];
+        let close = &snapshot.brackets[close_index];
+        if open.kind == BracketKind::Angle && !settings.angle_brackets {
             continue;
         }
-        if bracket.opens {
-            stack.push(index);
-        } else if stack
-            .last()
-            .is_some_and(|&top| brackets[top].kind == bracket.kind)
+        if cmp_position(&open.range.end, &at) != Ordering::Greater
+            && cmp_position(&at, &close.range.start) != Ordering::Greater
         {
-            let open_index = stack.pop().expect("stack is non-empty");
-            let depth = stack.len() + 1;
-            if open_index == target_index || index == target_index {
-                return Some((open_index, index, depth));
-            }
+            pairs.push(EnclosingPair {
+                open: open.range.start,
+                close: close.range.end,
+                ranges: vec![open.range.clone(), close.range.clone()],
+            });
         }
     }
-    None
+
+    for &(open_index, close_index, _) in cache.tag_pairs(doc, snapshot) {
+        let open = &snapshot.tags[open_index];
+        let close = &snapshot.tags[close_index];
+        if cmp_position(&open.range.start, &at) != Ordering::Greater
+            && cmp_position(&at, &close.range.end) != Ordering::Greater
+        {
+            pairs.push(EnclosingPair {
+                open: open.range.start,
+                close: close.range.end,
+                ranges: vec![open.range.clone(), close.range.clone()],
+            });
+        }
+    }
+
+    pairs.sort_by(|a, b| {
+        cmp_position(&b.open, &a.open).then_with(|| cmp_position(&a.close, &b.close))
+    });
+    pairs.dedup_by(|a, b| a.ranges == b.ranges);
+    pairs.into_iter().map(|pair| pair.ranges).collect()
 }
 
 fn bracket_range_matches(text: &str, bracket: &SyntaxBracket) -> bool {
@@ -2137,6 +2263,72 @@ fn depth_hints_with_bounds(
     hints
 }
 
+const MAX_CLOSING_CONTEXT_CHARS: usize = 36;
+
+#[derive(Clone)]
+struct ClosingHintCandidate {
+    open_line: u32,
+    open_end: Position,
+    close_end: Position,
+    open_start: Position,
+    depth: usize,
+    kind: Option<BracketKind>,
+}
+
+fn compact_line_context(line: &str) -> String {
+    let mut context = String::new();
+    let mut characters = 0usize;
+    let mut pending_space = false;
+    let mut truncated = false;
+
+    for character in line.trim().chars() {
+        if character.is_whitespace() {
+            pending_space = !context.is_empty();
+            continue;
+        }
+        if pending_space {
+            if characters >= MAX_CLOSING_CONTEXT_CHARS {
+                truncated = true;
+                break;
+            }
+            context.push(' ');
+            characters += 1;
+            pending_space = false;
+        }
+        if characters >= MAX_CLOSING_CONTEXT_CHARS {
+            truncated = true;
+            break;
+        }
+        context.push(character);
+        characters += 1;
+    }
+    if truncated {
+        context.push('…');
+    }
+    context
+}
+
+fn opening_line_contexts(text: &str, lines: &HashSet<u32>) -> HashMap<u32, String> {
+    let mut contexts = HashMap::new();
+    let Some(max_line) = lines.iter().copied().max() else {
+        return contexts;
+    };
+    for (index, raw_line) in text.split('\n').enumerate() {
+        let Ok(line_number) = u32::try_from(index) else {
+            break;
+        };
+        if line_number > max_line {
+            break;
+        }
+        if !lines.contains(&line_number) {
+            continue;
+        }
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        contexts.insert(line_number, compact_line_context(line));
+    }
+    contexts
+}
+
 fn inlay_hints_with_settings_for(
     doc: &Document,
     range: Range,
@@ -2159,15 +2351,13 @@ fn inlay_hints_with_settings_for(
         || (settings.depth_hints && settings.depth_hints_matched_only);
     if needs_syntax {
         if let Some(snapshot) = snapshot {
+            let mut closing_candidates = Vec::new();
             for (open_index, close_index, depth) in
-                matched_syntax_pairs(&snapshot.brackets, &doc.text)
+                matched_simple_syntax_pairs(&snapshot.brackets, &doc.text)
             {
                 let open = &snapshot.brackets[open_index];
                 let close = &snapshot.brackets[close_index];
-                if !matches!(
-                    open.kind,
-                    BracketKind::Paren | BracketKind::Square | BracketKind::Curly
-                ) || !bracket_range_matches(&doc.text, open)
+                if !bracket_range_matches(&doc.text, open)
                     || !bracket_range_matches(&doc.text, close)
                 {
                     continue;
@@ -2175,6 +2365,10 @@ fn inlay_hints_with_settings_for(
 
                 if settings.depth_hints
                     && settings.depth_hints_matched_only
+                    && matches!(
+                        open.kind,
+                        BracketKind::Paren | BracketKind::Square | BracketKind::Curly
+                    )
                     && depth_allowed(depth, settings.depth_hint_min, settings.depth_hint_max)
                     && position_in_range(&range, &open.range.end)
                 {
@@ -2193,34 +2387,149 @@ fn inlay_hints_with_settings_for(
                     );
                 }
 
-                if settings.closing_bracket_hints && position_in_range(&range, &close.range.end) {
-                    let tooltip = match language {
+                if settings.closing_bracket_hints
+                    && (open.kind != BracketKind::Angle || settings.angle_brackets)
+                    && close.range.start.line.saturating_sub(open.range.start.line)
+                        >= settings.closing_bracket_hint_min_lines as u32
+                    && (position_in_range(&range, &close.range.end)
+                        || (settings.closing_bracket_hint_style == ClosingBracketHintStyle::Depth
+                            && position_in_range(&range, &open.range.end)))
+                {
+                    closing_candidates.push(ClosingHintCandidate {
+                        open_line: open.range.start.line,
+                        open_end: open.range.end,
+                        open_start: open.range.start,
+                        close_end: close.range.end,
+                        depth,
+                        kind: Some(open.kind),
+                    });
+                }
+            }
+
+            if settings.closing_bracket_hints {
+                for (open_index, close_index, depth) in matched_tag_pairs(snapshot, &doc.text) {
+                    let open = &snapshot.tags[open_index];
+                    let close = &snapshot.tags[close_index];
+                    if close.range.start.line.saturating_sub(open.range.start.line)
+                        >= settings.closing_bracket_hint_min_lines as u32
+                        && (position_in_range(&range, &close.range.end)
+                            || (settings.closing_bracket_hint_style
+                                == ClosingBracketHintStyle::Depth
+                                && position_in_range(&range, &open.range.end)))
+                    {
+                        closing_candidates.push(ClosingHintCandidate {
+                            open_line: open.range.start.line,
+                            open_end: open.range.end,
+                            open_start: open.range.start,
+                            close_end: close.range.end,
+                            depth,
+                            kind: None,
+                        });
+                    }
+                }
+            }
+
+            closing_candidates.sort_by(|a, b| {
+                cmp_position(&a.close_end, &b.close_end)
+                    .then_with(|| cmp_position(&a.open_start, &b.open_start))
+            });
+            closing_candidates
+                .dedup_by(|a, b| a.close_end == b.close_end && a.open_start == b.open_start);
+            let contexts =
+                if settings.closing_bracket_hint_style == ClosingBracketHintStyle::Context {
+                    let lines = closing_candidates
+                        .iter()
+                        .map(|candidate| candidate.open_line)
+                        .collect();
+                    opening_line_contexts(&doc.text, &lines)
+                } else {
+                    HashMap::new()
+                };
+
+            let mut paired_depth_hints = Vec::new();
+            for candidate in closing_candidates {
+                let line = candidate.open_line + 1;
+                let label = match settings.closing_bracket_hint_style {
+                    ClosingBracketHintStyle::Line => format!("← L{line}"),
+                    ClosingBracketHintStyle::Context => contexts
+                        .get(&candidate.open_line)
+                        .filter(|context| !context.is_empty())
+                        .map(|context| format!("← L{line} · {context}"))
+                        .unwrap_or_else(|| format!("← L{line}")),
+                    ClosingBracketHintStyle::Depth => format!("← {}", candidate.depth),
+                };
+                let tooltip = match candidate.kind {
+                    Some(kind) => match language {
                         UiLanguage::Chinese => format!(
                             "匹配开括号：{}，第 {} 行第 {} 列（层级 {}）",
-                            bracket_symbol(open.kind, true),
-                            open.range.start.line + 1,
-                            open.range.start.character + 1,
-                            depth
+                            bracket_symbol(kind, true),
+                            candidate.open_start.line + 1,
+                            candidate.open_start.character + 1,
+                            candidate.depth
                         ),
                         UiLanguage::English => format!(
                             "Matching opening bracket: {}, line {}, column {} (depth {})",
-                            bracket_symbol(open.kind, true),
-                            open.range.start.line + 1,
-                            open.range.start.character + 1,
-                            depth
+                            bracket_symbol(kind, true),
+                            candidate.open_start.line + 1,
+                            candidate.open_start.character + 1,
+                            candidate.depth
                         ),
-                    };
+                    },
+                    None => match language {
+                        UiLanguage::Chinese => format!(
+                            "匹配开始标签：第 {} 行第 {} 列（标签层级 {}）",
+                            candidate.open_start.line + 1,
+                            candidate.open_start.character + 1,
+                            candidate.depth
+                        ),
+                        UiLanguage::English => format!(
+                            "Matching opening tag: line {}, column {} (tag depth {})",
+                            candidate.open_start.line + 1,
+                            candidate.open_start.character + 1,
+                            candidate.depth
+                        ),
+                    },
+                };
+                if position_in_range(&range, &candidate.close_end) {
                     hints.push(
-                        InlayHint::new(
-                            close.range.end,
-                            format!("← L{}", open.range.start.line + 1),
-                        )
-                        .kind(InlayKind::Other)
-                        .tooltip(tooltip)
-                        .padding_left()
-                        .padding_right(),
+                        InlayHint::new(candidate.close_end, label)
+                            .kind(InlayKind::Other)
+                            .tooltip(tooltip.clone())
+                            .padding_left()
+                            .padding_right(),
                     );
                 }
+                if settings.closing_bracket_hint_style == ClosingBracketHintStyle::Depth
+                    && position_in_range(&range, &candidate.open_end)
+                {
+                    let depth_tooltip = match language {
+                        UiLanguage::Chinese => format!(
+                            "配对层级：{}（开始与结束两端显示相同编号）",
+                            candidate.depth
+                        ),
+                        UiLanguage::English => format!(
+                            "Pair depth: {} (the same number is shown at both ends)",
+                            candidate.depth
+                        ),
+                    };
+                    paired_depth_hints.push(
+                        InlayHint::new(candidate.open_end, candidate.depth.to_string())
+                            .kind(InlayKind::Other)
+                            .tooltip(depth_tooltip)
+                            .padding_left()
+                            .padding_right(),
+                    );
+                }
+            }
+            if !paired_depth_hints.is_empty() {
+                let paired_positions: HashSet<(u32, u32)> = paired_depth_hints
+                    .iter()
+                    .map(|hint| (hint.position.line, hint.position.character))
+                    .collect();
+                hints.retain(|hint| {
+                    !paired_positions.contains(&(hint.position.line, hint.position.character))
+                });
+                hints.extend(paired_depth_hints);
             }
         }
     }
@@ -2231,11 +2540,14 @@ fn inlay_hints_with_settings_for(
     hints
 }
 
-fn matched_syntax_pairs(brackets: &[SyntaxBracket], text: &str) -> Vec<(usize, usize, usize)> {
+fn matched_simple_syntax_pairs(
+    brackets: &[SyntaxBracket],
+    text: &str,
+) -> Vec<(usize, usize, usize)> {
     let mut stack: Vec<usize> = Vec::new();
     let mut pairs = Vec::new();
     for (index, bracket) in brackets.iter().enumerate() {
-        if !bracket_range_matches(text, bracket) {
+        if bracket.kind == BracketKind::Tag || !bracket_range_matches(text, bracket) {
             continue;
         }
         if bracket.opens {
@@ -2247,6 +2559,55 @@ fn matched_syntax_pairs(brackets: &[SyntaxBracket], text: &str) -> Vec<(usize, u
             let open_index = stack.pop().expect("stack is non-empty");
             pairs.push((open_index, index, stack.len() + 1));
         }
+    }
+    pairs
+}
+
+/// Pairs non-self-closing tag containers that share the same parent syntax
+/// node. The returned depth counts paired tag nesting only.
+fn matched_tag_pairs(snapshot: &SyntaxSnapshot, text: &str) -> Vec<(usize, usize, usize)> {
+    let mut groups: BTreeMap<(String, RangeKey), Vec<usize>> = BTreeMap::new();
+    for (index, container) in snapshot.tags.iter().enumerate() {
+        if container.self_closing || !tag_container_matches(text, container) {
+            continue;
+        }
+        let Some((parent_name, parent_range)) = &container.parent else {
+            continue;
+        };
+        groups
+            .entry((parent_name.clone(), range_key(parent_range)))
+            .or_default()
+            .push(index);
+    }
+
+    let mut ranges = Vec::new();
+    for mut group in groups.into_values() {
+        group.sort_by(|&a, &b| cmp_range(&snapshot.tags[a].range, &snapshot.tags[b].range));
+        for pair in group.chunks(2) {
+            if pair.len() == 2 {
+                ranges.push((
+                    pair[0],
+                    pair[1],
+                    snapshot.tags[pair[0]].range.start,
+                    snapshot.tags[pair[1]].range.end,
+                ));
+            }
+        }
+    }
+    ranges.sort_by(|a, b| cmp_position(&a.2, &b.2).then_with(|| cmp_position(&a.3, &b.3)));
+
+    let mut close_stack: Vec<Position> = Vec::new();
+    let mut pairs = Vec::with_capacity(ranges.len());
+    for (open, close, open_position, close_position) in ranges {
+        while close_stack
+            .last()
+            .is_some_and(|&end| cmp_position(&open_position, &end) != Ordering::Less)
+        {
+            close_stack.pop();
+        }
+        let depth = close_stack.len() + 1;
+        close_stack.push(close_position);
+        pairs.push((open, close, depth));
     }
     pairs
 }
@@ -2339,4 +2700,425 @@ fn cmp_range(a: &Range, b: &Range) -> Ordering {
 fn ranges_overlap(a: &Range, b: &Range) -> bool {
     cmp_position(&a.start, &b.end) == Ordering::Less
         && cmp_position(&b.start, &a.end) == Ordering::Less
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_document(text: &str) -> Document {
+        Document {
+            path: "/workspace/test.rs".into(),
+            language: "rust".into(),
+            version: 7,
+            text: text.into(),
+        }
+    }
+
+    fn range_at(text: &str, start: usize, len: usize) -> Range {
+        Range {
+            start: text::position(text, start),
+            end: text::position(text, start + len),
+        }
+    }
+
+    fn full_range(text: &str) -> Range {
+        Range {
+            start: Position::default(),
+            end: text::position(text, text.len()),
+        }
+    }
+
+    fn snapshot_for(doc: &Document) -> SyntaxSnapshot {
+        let mut brackets = Vec::new();
+        for (offset, character) in doc.text.char_indices() {
+            if character.is_ascii() {
+                if let Some((kind, opens)) = bracket_char_kind(character as u8) {
+                    brackets.push(SyntaxBracket {
+                        range: range_at(&doc.text, offset, 1),
+                        kind,
+                        opens,
+                    });
+                }
+            }
+        }
+        SyntaxSnapshot {
+            path: doc.path.clone(),
+            language: doc.language.clone(),
+            version: doc.version,
+            serial: 1,
+            brackets,
+            tags: Vec::new(),
+        }
+    }
+
+    fn push_tag_pair(
+        snapshot: &mut SyntaxSnapshot,
+        text: &str,
+        open_start: usize,
+        open_len: usize,
+        close_start: usize,
+        close_len: usize,
+        parent_name: &str,
+        parent_range: Range,
+    ) {
+        let open_tokens = vec![
+            SyntaxBracket {
+                range: range_at(text, open_start, 1),
+                kind: BracketKind::Tag,
+                opens: true,
+            },
+            SyntaxBracket {
+                range: range_at(text, open_start + open_len - 1, 1),
+                kind: BracketKind::Tag,
+                opens: false,
+            },
+        ];
+        let close_tokens = vec![
+            SyntaxBracket {
+                range: range_at(text, close_start, 2),
+                kind: BracketKind::Tag,
+                opens: true,
+            },
+            SyntaxBracket {
+                range: range_at(text, close_start + close_len - 1, 1),
+                kind: BracketKind::Tag,
+                opens: false,
+            },
+        ];
+        snapshot.brackets.extend(open_tokens.iter().cloned());
+        snapshot.brackets.extend(close_tokens.iter().cloned());
+        snapshot.tags.push(SyntaxTagContainer {
+            range: range_at(text, open_start, open_len),
+            tokens: open_tokens,
+            self_closing: false,
+            parent: Some((parent_name.into(), parent_range.clone())),
+        });
+        snapshot.tags.push(SyntaxTagContainer {
+            range: range_at(text, close_start, close_len),
+            tokens: close_tokens,
+            self_closing: false,
+            parent: Some((parent_name.into(), parent_range)),
+        });
+    }
+
+    fn highlight_keys(highlights: &[Highlight]) -> HashSet<RangeKey> {
+        highlights
+            .iter()
+            .map(|highlight| range_key(&highlight.range))
+            .collect()
+    }
+
+    fn hints_with_closing(
+        doc: &Document,
+        snapshot: &SyntaxSnapshot,
+        style: ClosingBracketHintStyle,
+        min_lines: usize,
+    ) -> Vec<InlayHint> {
+        let mut settings = Settings::default();
+        settings.closing_bracket_hints = true;
+        settings.closing_bracket_hint_style = style;
+        settings.closing_bracket_hint_min_lines = min_lines;
+        inlay_hints_with_settings_for(
+            doc,
+            full_range(&doc.text),
+            &settings,
+            Some(snapshot),
+            UiLanguage::English,
+        )
+    }
+
+    #[test]
+    fn unknown_enum_values_fall_back_to_defaults() {
+        assert_eq!(
+            ScopeHighlightMode::from_key("future-mode"),
+            ScopeHighlightMode::Nearest
+        );
+        assert_eq!(
+            ClosingBracketHintStyle::from_key("future-style"),
+            ClosingBracketHintStyle::Line
+        );
+    }
+
+    #[test]
+    fn scope_highlight_selects_nearest_or_all_enclosing_pairs() {
+        let doc = test_document("call({xyz})");
+        let snapshot = snapshot_for(&doc);
+        let at = text::position(&doc.text, doc.text.find('y').unwrap());
+        let paren_open = doc.text.find('(').unwrap();
+        let paren_close = doc.text.rfind(')').unwrap();
+        let curly_open = doc.text.find('{').unwrap();
+        let curly_close = doc.text.find('}').unwrap();
+
+        let mut settings = Settings::default();
+        settings.scope_highlight = ScopeHighlightMode::Nearest;
+        let mut plugin = RainbowBrackets::default();
+        plugin
+            .syntax
+            .insert((doc.path.clone(), doc.language.clone()), snapshot.clone());
+        let nearest = plugin.document_highlights_with_settings(&doc, at, &settings);
+        assert_eq!(
+            highlight_keys(&nearest),
+            HashSet::from([
+                range_key(&range_at(&doc.text, curly_open, 1)),
+                range_key(&range_at(&doc.text, curly_close, 1)),
+            ])
+        );
+
+        settings.scope_highlight = ScopeHighlightMode::All;
+        let all = plugin.document_highlights_with_settings(&doc, at, &settings);
+        assert_eq!(
+            highlight_keys(&all),
+            HashSet::from([
+                range_key(&range_at(&doc.text, paren_open, 1)),
+                range_key(&range_at(&doc.text, paren_close, 1)),
+                range_key(&range_at(&doc.text, curly_open, 1)),
+                range_key(&range_at(&doc.text, curly_close, 1)),
+            ])
+        );
+
+        let at_inner_opener = text::position(&doc.text, curly_open);
+        settings.scope_highlight = ScopeHighlightMode::Nearest;
+        let direct = plugin.document_highlights_with_settings(&doc, at_inner_opener, &settings);
+        assert_eq!(
+            highlight_keys(&direct),
+            HashSet::from([
+                range_key(&range_at(&doc.text, curly_open, 1)),
+                range_key(&range_at(&doc.text, curly_close, 1)),
+            ])
+        );
+
+        settings.scope_highlight = ScopeHighlightMode::Off;
+        assert!(
+            plugin
+                .document_highlights_with_settings(&doc, at, &settings)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn scope_highlight_uses_only_pairs_present_in_the_syntax_snapshot() {
+        let doc = test_document("call({xyz})");
+        let mut snapshot = snapshot_for(&doc);
+        snapshot
+            .brackets
+            .retain(|bracket| bracket.kind == BracketKind::Paren);
+        let at = text::position(&doc.text, doc.text.find('y').unwrap());
+        let paren_open = doc.text.find('(').unwrap();
+        let paren_close = doc.text.rfind(')').unwrap();
+
+        let mut plugin = RainbowBrackets::default();
+        plugin
+            .syntax
+            .insert((doc.path.clone(), doc.language.clone()), snapshot);
+        let highlights = plugin.document_highlights_with_settings(&doc, at, &Settings::default());
+        assert_eq!(
+            highlight_keys(&highlights),
+            HashSet::from([
+                range_key(&range_at(&doc.text, paren_open, 1)),
+                range_key(&range_at(&doc.text, paren_close, 1)),
+            ])
+        );
+    }
+
+    #[test]
+    fn scope_highlight_selects_the_nearest_enclosing_tag_pair() {
+        let text = "<Box><span>hello</span></Box>";
+        let doc = test_document(text);
+        let mut snapshot = SyntaxSnapshot {
+            path: doc.path.clone(),
+            language: doc.language.clone(),
+            version: doc.version,
+            serial: 1,
+            brackets: Vec::new(),
+            tags: Vec::new(),
+        };
+        let outer_open = text.find("<Box>").unwrap();
+        let inner_open = text.find("<span>").unwrap();
+        let inner_close = text.find("</span>").unwrap();
+        let outer_close = text.find("</Box>").unwrap();
+        push_tag_pair(
+            &mut snapshot,
+            text,
+            outer_open,
+            5,
+            outer_close,
+            6,
+            "Document",
+            full_range(text),
+        );
+        push_tag_pair(
+            &mut snapshot,
+            text,
+            inner_open,
+            6,
+            inner_close,
+            7,
+            "Element",
+            range_at(text, inner_open, inner_close + 7 - inner_open),
+        );
+        snapshot
+            .brackets
+            .sort_by(|a, b| cmp_range(&a.range, &b.range));
+        snapshot.tags.sort_by(|a, b| cmp_range(&a.range, &b.range));
+
+        let at = text::position(text, text.find("llo").unwrap());
+        let mut plugin = RainbowBrackets::default();
+        plugin
+            .syntax
+            .insert((doc.path.clone(), doc.language.clone()), snapshot);
+        let highlights = plugin.document_highlights_with_settings(&doc, at, &Settings::default());
+        assert_eq!(
+            highlight_keys(&highlights),
+            HashSet::from([
+                range_key(&range_at(text, inner_open, 6)),
+                range_key(&range_at(text, inner_close, 7)),
+            ])
+        );
+    }
+
+    #[test]
+    fn closing_hints_can_show_opening_context_and_filter_short_pairs() {
+        let text = "fn run() {\n    work();\n}\n";
+        let doc = test_document(text);
+        let snapshot = snapshot_for(&doc);
+        let close = text.rfind('}').unwrap();
+
+        let hints = hints_with_closing(&doc, &snapshot, ClosingBracketHintStyle::Context, 1);
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[0].label, "← L1 · fn run() {");
+        assert_eq!(hints[0].position, text::position(text, close + 1));
+
+        assert!(
+            hints_with_closing(&doc, &snapshot, ClosingBracketHintStyle::Context, 3,).is_empty()
+        );
+    }
+
+    #[test]
+    fn depth_style_marks_both_ends_of_multiline_pairs_with_the_same_number() {
+        let text = "outer(\n  inner {\n    x\n  }\n)\n";
+        let doc = test_document(text);
+        let snapshot = snapshot_for(&doc);
+        let hints = hints_with_closing(&doc, &snapshot, ClosingBracketHintStyle::Depth, 1);
+
+        let outer_open = text.find('(').unwrap();
+        let outer_close = text.rfind(')').unwrap();
+        let inner_open = text.find('{').unwrap();
+        let inner_close = text.rfind('}').unwrap();
+        for (label, position) in [
+            ("1", text::position(text, outer_open + 1)),
+            ("← 1", text::position(text, outer_close + 1)),
+            ("2", text::position(text, inner_open + 1)),
+            ("← 2", text::position(text, inner_close + 1)),
+        ] {
+            assert!(
+                hints
+                    .iter()
+                    .any(|hint| hint.label == label && hint.position == position),
+                "missing {label} at {position:?}; hints: {hints:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn closing_hints_cover_syntax_confirmed_generic_angles() {
+        let text = "list<\n  Item\n>\n";
+        let doc = test_document(text);
+        let mut snapshot = snapshot_for(&doc);
+        let open = text.find('<').unwrap();
+        let close = text.rfind('>').unwrap();
+        snapshot.brackets.push(SyntaxBracket {
+            range: range_at(text, open, 1),
+            kind: BracketKind::Angle,
+            opens: true,
+        });
+        snapshot.brackets.push(SyntaxBracket {
+            range: range_at(text, close, 1),
+            kind: BracketKind::Angle,
+            opens: false,
+        });
+        snapshot
+            .brackets
+            .sort_by(|a, b| cmp_range(&a.range, &b.range));
+
+        let hints = hints_with_closing(&doc, &snapshot, ClosingBracketHintStyle::Line, 1);
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[0].label, "← L1");
+        assert_eq!(hints[0].position, text::position(text, close + 1));
+
+        let mut disabled = Settings::default();
+        disabled.closing_bracket_hints = true;
+        disabled.closing_bracket_hint_min_lines = 1;
+        disabled.angle_brackets = false;
+        assert!(
+            inlay_hints_with_settings_for(
+                &doc,
+                full_range(text),
+                &disabled,
+                Some(&snapshot),
+                UiLanguage::English,
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn closing_hints_cover_syntax_confirmed_tag_pairs() {
+        let text = "<section>\n  <p>one</p>\n</section>\n";
+        let doc = test_document(text);
+        let mut snapshot = SyntaxSnapshot {
+            path: doc.path.clone(),
+            language: doc.language.clone(),
+            version: doc.version,
+            serial: 1,
+            brackets: Vec::new(),
+            tags: Vec::new(),
+        };
+        let section_open = text.find("<section>").unwrap();
+        let section_close = text.find("</section>").unwrap();
+        let paragraph_open = text.find("<p>").unwrap();
+        let paragraph_close = text.find("</p>").unwrap();
+        push_tag_pair(
+            &mut snapshot,
+            text,
+            section_open,
+            9,
+            section_close,
+            10,
+            "Document",
+            full_range(text),
+        );
+        push_tag_pair(
+            &mut snapshot,
+            text,
+            paragraph_open,
+            3,
+            paragraph_close,
+            4,
+            "Section",
+            range_at(text, section_open, section_close + 10 - section_open),
+        );
+        snapshot
+            .brackets
+            .sort_by(|a, b| cmp_range(&a.range, &b.range));
+        snapshot.tags.sort_by(|a, b| cmp_range(&a.range, &b.range));
+
+        let hints = hints_with_closing(&doc, &snapshot, ClosingBracketHintStyle::Line, 1);
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[0].label, "← L1");
+        assert_eq!(hints[0].position, text::position(text, section_close + 10));
+        assert_eq!(
+            hints[0].tooltip.as_deref(),
+            Some("Matching opening tag: line 1, column 1 (tag depth 1)")
+        );
+    }
+
+    #[test]
+    fn closing_context_is_whitespace_collapsed_and_unicode_safe() {
+        assert_eq!(compact_line_context("  你好\t世界  "), "你好 世界");
+        let long = "界".repeat(MAX_CLOSING_CONTEXT_CHARS + 5);
+        let compact = compact_line_context(&long);
+        assert_eq!(compact.chars().count(), MAX_CLOSING_CONTEXT_CHARS + 1);
+        assert!(compact.ends_with('…'));
+    }
 }

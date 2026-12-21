@@ -2,8 +2,14 @@
 
 ## 0.3.2
 
+### Added
+
+- When the caret is inside a bracket or tag scope, enclosing pairs can now be highlighted as well. Settings let you show only the nearest pair, show every outer pair, or highlight only when the caret is next to a delimiter.
+- Closing hints now also cover generic angle brackets and HTML/JSX/XML tags. You can show the opening line, include a short source excerpt, or display the same number at both ends of a pair. An option to annotate only multiline constructs reduces clutter on short expressions.
+
 ### Changed
 
+- OpenIDEA API 1.23 or newer is now required.
 - The plugin description, overview, marketplace summary, and plugin-list hover text now always appear in Chinese, including in the English UI. In-editor hover details, inlay hints, and status-bar menus continue to follow the IDE language.
 
 ## 0.3.1
